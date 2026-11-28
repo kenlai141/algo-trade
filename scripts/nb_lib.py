@@ -120,7 +120,17 @@ print(f"regimes {regimes.shape}  {list(regimes.columns)}")
 LABEL = labels[f"label_{config.PRIMARY_HORIZON}"]
 TRADING_DAY = bars["trading_day"]
 CLOSE = bars["close"]
-FOLDS = _man["folds"]'''),
+# Recompute the fold split from the same function build_cache used, so each fold carries both
+# the positional train/test arrays the signal cells index with AND the day labels the design
+# cells display. The manifest stores day metadata only, not positions, so reading FOLDS from
+# it alone would leave every .iloc[f["train"]] cell without a key. Same defaults, same split.
+FOLDS = [{"fold": f["fold"], "train": f["train_pos"], "test": f["test_pos"],
+          "train_days": f["train_days"], "test_days": f["test_days"],
+          "n_train": f["n_train"], "n_test": f["n_test"]}
+         for f in E.purged_walk_forward(TRADING_DAY)]
+assert len(FOLDS) == len(_man["folds"]), (
+    f"recomputed {len(FOLDS)} folds but the manifest built {len(_man['folds'])} - "
+    "purged_walk_forward defaults changed since the cache was built")'''),
     ]
 
 

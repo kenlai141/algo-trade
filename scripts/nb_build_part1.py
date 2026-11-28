@@ -1,0 +1,196 @@
+"""Part I - Structure (§1-5): executive summary, data audit, market mechanics,
+hypothesis catalog, evaluation design.
+
+Cells return strings that run in the assembled kernel, where setup_cells() has already
+loaded bars/feat/gated/labels/regimes/stat and imported the package under short names.
+Every markdown claim in §2-§3 is backed by a table or plot produced in the cell beside it.
+"""
+from nb_lib import md, code
+
+
+def part1():
+    return [
+        md("""## §1 Executive summary
+
+*This verdict is written last, in §23, after every gate has run.* It is deliberately left
+here as a placeholder rather than a hypothesis dressed as a conclusion: the numbers below
+in the report decide it, not the other way round.
+
+What this report is testing, in one line: **does a cost-aware, strictly intraday edge exist
+in XAUUSD M5 that survives a stationarity gate, purged walk-forward validation, a trend-beta
+control, and a deflated-Sharpe penalty for the number of things we tried?**
+
+Three findings established before a single signal is scored, from §0 of the design:
+
+- the 5-minute return series is near a random walk (lag-1 autocorrelation ≈ +0.007, sign-flip
+  rate ≈ 0.51), so any edge must be **conditional** on regime or state, not unconditional;
+- the round-turn cost (0.40 USD) is ≈ 1.24× the σ of a single 5-minute log return at mid-
+  sample prices, which means the cost model alone can kill an otherwise real edge;
+- gold rose ≈ 113% across the sample, so every long-leaning result is reported against a
+  trend-beta decomposition (§22) that asks how much of it is just "being long gold".
+"""),
+
+        md("""## §2 Data audit
+
+Coverage, integrity, session shape and the one structural limitation that shapes the whole
+feature set: **volume is identically zero**, so no order-flow or liquidity feature exists and
+`microstructure` here means bar anatomy, not tape.
+"""),
+        code('''# coverage + integrity, one table
+span = bars.index
+gaps = pd.Series(span).diff().dropna()
+rep = {
+    "rows": len(bars),
+    "first": str(span.min()), "last": str(span.max()),
+    "trading_days": int(bars["trading_day"].nunique()),
+    "bars_per_day_min": int(bars.groupby("trading_day").size().min()),
+    "bars_per_day_med": float(bars.groupby("trading_day").size().median()),
+    "bars_per_day_max": int(bars.groupby("trading_day").size().max()),
+    "n_5min_gaps": int((gaps == pd.Timedelta("5min")).sum()),
+    "n_gaps_gt_1h": int((gaps > pd.Timedelta("1h")).sum()),
+    "volume_all_zero": bool((bars["volume"] == 0).all()),
+    "price_min": float(bars["close"].min()), "price_max": float(bars["close"].max()),
+    "sample_drift_pct": round(float(bars["close"].iloc[-1] / bars["close"].iloc[0] - 1) * 100, 1),
+}
+pd.DataFrame([rep]).T.rename(columns={0: "value"})'''),
+        code('''# OHLC integrity: no NaN, high>=max(o,c), low<=min(o,c), no high<low
+ohlc = bars[["open", "high", "low", "close"]]
+audit = pd.DataFrame({
+    "nan": ohlc.isna().sum(),
+    "check": ["", "", "", ""],
+})
+viol_hi = int((bars["high"] < bars[["open", "close"]].max(axis=1)).sum())
+viol_lo = int((bars["low"] > bars[["open", "close"]].min(axis=1)).sum())
+viol_hl = int((bars["high"] < bars["low"]).sum())
+print(f"bars with high < max(open,close): {viol_hi}")
+print(f"bars with low  > min(open,close): {viol_lo}")
+print(f"bars with high < low            : {viol_hl}")
+print("integrity:", "CLEAN" if (viol_hi + viol_lo + viol_hl + int(ohlc.isna().sum().sum())) == 0 else "VIOLATED")'''),
+        code('''# inter-bar gap histogram (session boundaries and holidays, not missing 5-min ticks)
+gap_bins = pd.cut(gaps / pd.Timedelta(minutes=5),
+                  bins=[0, 1, 12, 24, 48, 100000],
+                  labels=["5min", "10-60min", "1-2h", "2-4h", ">4h"])
+print("gap size distribution (bars):")
+print(gap_bins.value_counts().sort_index().to_frame("n_gaps"))
+print("\\nlongest 6 gaps (hours):",
+      [round(x.total_seconds() / 3600, 1) for x in gaps.nlargest(6)])'''),
+        code('''# session occupancy: rows = session bucket, cols = weekday (0=Mon). DST-correct labels.
+occ = pd.crosstab(bars["session"], bars["dow"])
+occ = occ.reindex(config.SESSION_ORDER).fillna(0).astype(int)
+occ.index.name = "session x dow"
+print("bar count per session x weekday:")
+occ'''),
+        code('''fig, ax = plt.subplots(2, 1, figsize=(13, 7), sharex=True)
+ax[0].plot(bars.index, bars["close"], lw=0.4, color="#333")
+ax[0].set_title("XAUUSD close (HKT), full sample")
+r = np.log(bars["close"]).diff()
+rv = r.rolling(276 * 20).mean().mul(1e4)   # realised vol proxy, bps/bar
+ax[1].plot(bars.index, rv, lw=0.6, color="#b3261e")
+ax[1].set_title("rolling 20-day mean |log return| (bps) - volatility regime drift")
+for a in ax:
+    a.set_xlim(bars.index.min(), bars.index.max())
+plt.tight_layout(); plt.show()'''),
+        code('''# intraday seasonality of absolute return by HKT hour (does time-of-day carry risk?)
+r1 = np.log(bars["close"]).diff().abs()
+seas = r1.groupby(bars["hour"]).agg(["mean", "count"])
+seas["mean_bps"] = seas["mean"] * 1e4
+fig, ax = plt.subplots(figsize=(10, 3.5))
+ax.bar(seas.index, seas["mean_bps"], color="#1d4ed8", alpha=0.8)
+ax.set_xticks(range(0, 24))
+ax.set_xlabel("HKT hour"); ax.set_ylabel("mean |log ret| (bps)")
+ax.set_title("intraday seasonality of realised movement (flat = no time-of-day effect)")
+plt.tight_layout(); plt.show()
+print("peak hour:", int(seas['mean_bps'].idxmax()), "bps:", round(seas['mean_bps'].max(), 2),
+      "| trough hour:", int(seas['mean_bps'].idxmin()),
+      "bps:", round(seas['mean_bps'].min(), 2))'''),
+
+        md("""## §3 Market structure & price-action mechanics
+
+Every "price action" claim traders make is a *falsifiable empirical statement*. `structure_summary`
+computes them from the data rather than asserting them: break-and-retest success, round-number
+reaction, NR-style compression → expansion, and gap-fill rates. If a mechanic does not show up
+here, it does not get used as a feature rationale later.
+"""),
+        code('''ss = MS.structure_summary(bars)
+print("EVENT STUDY - mean forward return (bps) and hit-rate after each structure event, "
+      "at horizons of 3/6/12 bars (a bar is 5 min):")
+ss["events"]'''),
+        code('''print("COMPRESSION -> EXPANSION: P(next bar range > 1.5 ATR) and forward movement, "
+      "narrow-range bar vs the base rate")
+ss["compression"]'''),
+        code('''print("OPENING RANGE - the first 30 minutes each session")
+ss["opening_range"]
+print()
+print("BREAK & RETEST mechanics")
+ss["break_retest"]'''),
+        code('''print("DAILY GAPS by size bucket - the gap-fill claim, tested not asserted")
+ss["gaps"]'''),
+        code('''print("STATIC LEVELS - clustered historical pivots; reversal_rate = does price bounce "
+      "off the band when it returns?")
+ss["levels"]'''),
+        code('''# bar anatomy distribution - how much of each 5-min bar is body vs wick (indecision proxy)
+an = MS.bar_anatomy(bars)
+desc = an[["body_ratio", "upper_wick_ratio", "lower_wick_ratio", "clv"]].describe().round(3)
+print("bar anatomy summary statistics (zero-range bars are NaN by construction):")
+desc
+print()
+fig, ax = plt.subplots(figsize=(9, 3.5))
+ax.hist(an["clv"].dropna(), bins=60, color="#0f766e", alpha=0.85)
+ax.set_title("close-location-value distribution: 0.5 = bar midpoint, >0.5 = closed near high")
+ax.set_xlabel("CLV"); plt.tight_layout(); plt.show()'''),
+
+        md("""## §4 Hypothesis catalog
+
+Ten falsifiable hypotheses, fixed before testing. Each carries the feature(s) that encode it,
+the direction expected, the horizon it should live at, the regime predicted to gate it, and the
+**falsification criterion** — the single number that would make us reject it. A hypothesis with
+no kill criterion is not a hypothesis.
+
+| ID | Statement | Economic rationale | Feature(s) | Dir | Horizon | Regime gate | Falsified if |
+|----|-----------|--------------------|------------|-----|---------|-------------|--------------|
+| H1 | London-open continuation | Institutional flow at LDN fix persists | `ema_slope_20`, `tsm_1` | + | 15m | `trend_up`/`down` | cond. IC ≤ 0 in-gate |
+| H2 | NY late-hour reversion | End-of-day de-risking reverses intraday move | `dev_from_day_open_atr`, `z_close_288` | − | 15m | `vol_mid` | net EV ≤ cost |
+| H3 | NR compression → expansion breakout | Energy stored in a narrow range releases directionally | `nr_12`, `squeeze`, `breakout_dist_h` | + | 30m | `compressed` | expansion prob ≤ base |
+| H4 | Round-number rejection | Resting interest at $50/$100 grid repels price | `is_at_round_50`, `is_at_round_100` | − | 15m | any | reversal_rate ≤ base |
+| H5 | Gap-fill | Open gaps mean-revert toward prior close | `gap_atr` | − | 60m | any | fill rate ≈ 0 |
+| H6 | Deviation-from-VWAP reversion (trendless) | In an efficient range, stretched price reverts | `z_vwap_288` | − | 15m | `trendless` | cond. IC ≤ 0 in-gate |
+| H7 | Trend-follow only in high vol | Breakouts carry only when expansion supports them | `adx_14_h1`, `efficiency_ratio_288` | + | 30m | `vol_high` | net Sharpe ≤ 0 gated |
+| H8 | Post-LBMA-fix drift | Fix-printing induces a short directional drift | `session_lbma_*` fwd ret | + | 15m | any | fwd t ≤ 2 |
+| H9 | Day-of-week (Mon/Thu) | Weekly flow scheduling biases specific days | `dow` | ± | 15m | any | t ≤ 2 across days |
+| H10 | ER regime-switch between H3/H6 | Efficiency ratio tells trend from range | `efficiency_ratio_288` | gate | 15m | n/a | gated ≤ ungated IC |
+
+§12 tests the *regime gates*; §13–§17 score the *features*; §23 returns a verdict per row.
+"""),
+
+        md("""## §5 Evaluation design
+
+The rules that make a number trustworthy. These are constants in `config.py`, restated here so
+a reader can see them without opening source.
+
+- **Trading day:** 06:00 HKT on D → 05:55 HKT on D+1 (one NY-to-NY cycle); `groupby(trading_day)`
+  yields exactly one bucket per session (§2 confirms the count).
+- **Entry:** a signal at bar *t* enters at `open[t+1]`; nothing is entered or held inside the
+  final `FLAT_BUFFER_BARS` of a day, so same-day-flat is enforced in the backtester, not by memory.
+- **Label:** `label_h[t] = log(open[t+1+h] / open[t+1])`, NaN where it would straddle the close.
+- **Cost:** `COST_ROUNDTURN` = 0.40 USD, charged on |Δposition| ÷ price so it stays in return units.
+- **Validation:** purged walk-forward on *trading-day* boundaries, `N_FOLDS` expanding windows,
+  purge = longest horizon, embargo = 24 bars. Splitting on days, not bars, prevents training on the
+  afternoon of a day you also test on.
+- **Drift confound:** every headline result is reported against a trend-beta decomposition; the
+  sample rose ≈ 113%, so "being long" is the null, not the finding.
+"""),
+        code('''# the one number that decides whether intraday holding is viable: cost in units of sigma
+sigma5 = float(np.log(bars["close"]).diff().std())
+cost_ret = config.COST_ROUNDTURN / float(bars["close"].median())
+print(f"5-min log-return sigma      : {sigma5:.5f}  ({sigma5*1e4:.1f} bps)")
+print(f"round-turn cost in ret units: {cost_ret:.5f}  ({cost_ret*1e4:.1f} bps)")
+print(f"cost / sigma                : {cost_ret / sigma5:.2f}x")
+print(f"-> a trade must beat a {cost_ret/sigma5:.2f}-sigma move just to break even; the primary "
+      f"horizon is {config.PRIMARY_HORIZON} (h={config.HORIZONS[config.PRIMARY_HORIZON]} bars)")'''),
+        code('''# show the fold boundaries that §17 respects, straight from the manifest
+pd.DataFrame([{
+    "fold": f["fold"], "n_train": f["n_train"], "n_test": f["n_test"],
+    "train_end": str(f["train_days"][-1])[:10], "test_start": str(f["test_days"][0])[:10],
+    "test_end": str(f["test_days"][-1])[:10],
+} for f in FOLDS])'''),
+    ]

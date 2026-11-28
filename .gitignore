@@ -1,0 +1,14 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# IDE
+.idea/
+
+# Generated artifacts (rebuild via: .venv/bin/python scripts/build_cache.py)
+data_cache/
+
+# Notebook execution byproducts
+.ipynb_checkpoints/

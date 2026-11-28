@@ -1,0 +1,30 @@
+# XAUUSD M5 alpha-research stack — pinned to the verified .venv (Python 3.13)
+# Install: .venv/bin/pip install -r requirements.txt
+
+# --- Core data / numerics ---
+pandas==3.1.1
+numpy==2.5.5
+scipy==1.18.1
+pyarrow==26.0.1            # parquet cache (data_cache/*.parquet)
+
+# --- Technical indicators ---
+# Verified on this stack: rsi/atr/ema/adx return correct values on the full
+# 111,999-bar frame (pandas 3.x + numpy 2.x compatible, unlike upstream pandas-ta).
+pandas-ta-classic==0.9.0
+
+# --- Statistics / ML ---
+statsmodels==0.15.0        # ADF / KPSS stationarity gate
+scikit-learn==1.9.1        # Ridge, GaussianMixture, clustering
+hmmlearn==0.3.3            # Gaussian-HMM regime classification
+
+# --- Reporting / notebook ---
+matplotlib==3.11.2
+seaborn==0.13.2
+tabulate==0.10.0           # printable structure_summary tables
+jupyter==1.1.1
+nbformat==5.11.1           # scripts/nb_lib.py notebook builder
+nbconvert==7.17.2          # headless notebook execution
+
+# --- Testing ---
+pytest==9.2.0
+pytest-xdist==3.8.0        # parallel test runs

@@ -1,0 +1,84 @@
+"""Project-wide constants. Every statistical decision lives here, never inline."""
+from __future__ import annotations
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_PATH = str(ROOT / "XAUUSD_M5_HKT.csv")
+CACHE_DIR = str(ROOT / "data_cache")
+
+# ---------------------------------------------------------------- trading day
+TIMEZONE = "Asia/Hong_Kong"
+# A trading day runs 06:00 HKT on D through 05:55 HKT on D+1 (one NY-to-NY cycle).
+# Shifting back 6h and normalising puts the whole session in one bucket.
+TRADING_DAY_SHIFT = 6
+
+# ----------------------------------------------------- sessions (spec section 0.3)
+# (start, end, IANA zone). Narrow/high-priority buckets are assigned first so the
+# LBMA fix windows win over the broader London buckets they overlap.
+SESSIONS: dict[str, tuple[str, str, str]] = {
+    "asia":      ("00:00", "08:00", "Europe/London"),
+    "london_am": ("08:00", "10:30", "Europe/London"),
+    "lbma_am":   ("10:30", "11:00", "Europe/London"),
+    "london_pm": ("11:00", "15:00", "Europe/London"),
+    "lbma_pm":   ("15:00", "15:30", "Europe/London"),
+    "ny_am":     ("08:30", "11:30", "America/New_York"),
+    "ny_pm":     ("11:30", "17:00", "America/New_York"),
+    "late_ny":   ("17:00", "22:00", "America/New_York"),
+}
+SESSION_ORDER = ["asia", "london_am", "lbma_am", "london_pm", "lbma_pm",
+                 "ny_am", "ny_pm", "late_ny"]
+
+# ------------------------------------------------------------------- cost model
+SPREAD_USD = 0.30          # full round-turn quoted spread
+SLIPPAGE_USD = 0.05        # per side
+COST_PER_SIDE = SPREAD_USD / 2 + SLIPPAGE_USD    # 0.20 USD
+COST_ROUNDTURN = 2 * COST_PER_SIDE               # 0.40 USD
+COST_STRESS_MULT = 2.0
+
+# ---------------------------------------------------------------------- horizons
+# Keyed by name, valued in 5-minute bars.
+HORIZONS: dict[str, int] = {"5m": 1, "10m": 2, "15m": 3, "30m": 6, "60m": 12}
+PRIMARY_HORIZON = "15m"
+MAX_HORIZON_BARS = max(HORIZONS.values())
+
+# ------------------------------------------------------------------ intraday rule
+# Nothing is HELD over the last 6 bars (30 min) of a day: `backtest` forces the position
+# level to zero there, so this is both a no-new-entries rule and an early exit. Enforcing
+# the level rather than the entry is what makes the same-day-flat mandate hold for a
+# position that was already open when the buffer started.
+FLAT_BUFFER_BARS = 6
+
+# ---------------------------------------------------------------- validation
+N_FOLDS = 6
+MIN_TRAIN_DAYS = 90        # first fold starts after 90 trading days
+PURGE_BARS = MAX_HORIZON_BARS   # 12 > longest horizon, kills label overlap
+EMBARGO_BARS = 24          # 2 hours against slow-varying feature leakage
+IC_WINDOW = 2000           # ~7 trading days of 5-min bars
+IC_STEP = 250
+
+# ---------------------------------------------------------------- normalisation
+WINSOR_PCT = 0.01
+ZSCORE_WINDOW = 276 * 5    # one trading week of 5-min bars
+RANK_WINDOW = 276 * 5
+MAX_NAN_FFILL = 12         # do not carry a stale value across a long holiday
+
+# ---------------------------------------------------------------- scaling
+BARS_PER_DAY = 276
+BARS_PER_YEAR = BARS_PER_DAY * 252
+SHARPE_ANNUAL_BARS = BARS_PER_YEAR
+
+# Incremented by the notebook each time a distinct configuration is scored, so the
+# Deflated Sharpe Ratio is computed against the honest number of trials.
+TRIALS = 0
+
+# ------------------------------------------------------------------- modelling
+REGIME_VOL_PERCENTILES = (0.30, 0.70, 0.90)
+HMM_STATES = 3
+HMM_MIN_DWELL = 12
+REDUNDANCY_THRESH = 0.90
+STABILITY_MIN_SIGN_CONSISTENCY = 0.60
+STABILITY_MAX_PSI = 0.25
+
+VOL_TARGET_PER_BAR = 0.0005    # scale positions so per-bar risk is constant
+SIZE_CAP = 1.0

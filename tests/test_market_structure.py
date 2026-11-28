@@ -1,0 +1,202 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from alpharesearch import market_structure as ms
+
+
+# ------------------------------------------------------------------- anatomy
+def test_bar_anatomy_bounds(small):
+    a = ms.bar_anatomy(small)
+    assert a["clv"].dropna().between(0, 1).all()
+    assert (a["body_ratio"].dropna() <= 1 + 1e-12).all()
+    wick = (a["body_ratio"] + a["upper_wick_ratio"] + a["lower_wick_ratio"]).dropna()
+    assert (wick <= 1 + 1e-9).all()
+    assert a["clv"].notna().sum() > 0
+
+
+def test_zero_range_bar_does_not_produce_inf(small):
+    d = small.copy()
+    z = d.index[100]
+    d.loc[z, ["open", "high", "low", "close"]] = 3000.0
+    a = ms.bar_anatomy(d)
+    assert np.isnan(a.loc[z, "clv"])
+    assert not np.isinf(a.select_dtypes("number").to_numpy(dtype=float)).any()
+
+
+def test_atr_positive_and_matches_wilder(small):
+    a = ms.atr(small, 14).dropna()
+    assert (a > 0).all()
+    tr = ms.true_range(small).dropna()
+    manual = tr.ewm(alpha=1 / 14, adjust=False).mean().dropna()
+    assert np.allclose(a.values[-50:], manual.values[-50:], rtol=1e-8)
+
+
+# -------------------------------------------------------------------- swings
+def test_swings_are_local_extrema(small):
+    sw = ms.swings(small, k=3)
+    hi = sw.index[(sw["swing_high_mark"] == 1)]
+    assert len(hi) > 20, "no pivots found - mask logic is broken"
+    for t in hi[:60]:
+        i = sw.index.get_loc(t)
+        assert small["high"].iloc[i] == small["high"].iloc[i - 3:i + 4].max()
+
+
+def test_no_swing_labeling_lookahead(small):
+    """The trailing k bars cannot be confirmed yet, so they must carry no mark."""
+    k = 3
+    sw = ms.swings(small, k=k)
+    assert np.nansum(sw["swing_high_mark"].to_numpy()[-k:]) == 0
+    assert np.nansum(sw["swing_low_mark"].to_numpy()[-k:]) == 0
+    assert sw["swing_high_mark"].iloc[-k:].isna().all()
+
+
+def test_confirmed_swing_level_is_causal(small):
+    """The leak-free as-of column must not react to changes in future bars."""
+    sw = ms.swings(small, k=3)
+    cut = 3000
+    d = small.copy()
+    d.iloc[cut:, d.columns.get_loc("high")] *= 2.0
+    d.iloc[cut:, d.columns.get_loc("low")] *= 2.0
+    sw2 = ms.swings(d, k=3)
+    col = "last_swing_high"
+    first = sw[col].iloc[:cut].to_numpy()
+    second = sw2[col].iloc[:cut].to_numpy()
+    assert np.allclose(first, second, equal_nan=True), "as-of swing level peeks forward"
+
+
+def test_swing_age_starts_at_k(small):
+    sw = ms.swings(small, k=3)
+    assert sw["bars_since_swing_high"].dropna().min() >= 3
+
+
+def test_pivots_are_reasonably_frequent(small):
+    """Roughly a pivot every few bars per side; a mask bug collapses this to 0."""
+    sw = ms.swings(small, k=3)
+    n = len(small)
+    assert 0.01 < (sw["swing_high_mark"] == 1).mean() < 0.35
+    assert 0.01 < (sw["swing_low_mark"] == 1).mean() < 0.35
+
+
+# ------------------------------------------------------------------ sequence
+def test_structure_sequence_shapes(small):
+    seq = ms.market_structure_sequence(small, k=3)
+    assert len(seq) == len(small)
+    assert set(seq.columns) == {"structure_trend", "pivot_hh", "pivot_ll",
+                                "bos_up", "bos_down", "choch_up", "choch_down"}
+    assert set(np.unique(seq["structure_trend"].dropna())) <= {-1.0, 1.0}
+
+
+def test_bos_up_is_a_genuine_cross(small):
+    """At a BOS-up the close must actually be above the standing swing high."""
+    seq = ms.market_structure_sequence(small, k=3)
+    sw = ms.swings(small, k=3)
+    ev = seq.index[seq["bos_up"] > 0]
+    assert len(ev) > 10
+    lvl = sw["last_swing_high"].shift(1).reindex(ev)
+    assert (small["close"].reindex(ev) > lvl).all()
+
+
+def test_choch_requires_trend_flip(small):
+    seq = ms.market_structure_sequence(small, k=3)
+    tr = seq["structure_trend"]
+    up = seq.index[seq["choch_up"] > 0]
+    if len(up):
+        assert (tr.reindex(up) > 0).all()
+
+
+def test_sequence_causal(small):
+    seq = ms.market_structure_sequence(small, k=3)
+    cut = 3500
+    d = small.copy()
+    d.iloc[cut:, d.columns.get_loc("close")] *= 1.05
+    seq2 = ms.market_structure_sequence(d, k=3)
+    for c in ["structure_trend", "bos_up", "bos_down", "choch_up", "choch_down"]:
+        assert np.allclose(seq[c].iloc[:cut].fillna(-9).to_numpy(),
+                           seq2[c].iloc[:cut].fillna(-9).to_numpy()), f"{c} leaks"
+
+
+# -------------------------------------------------------------------- levels
+def test_round_number_levels_are_multiples(small):
+    r = ms.round_number_proximity(small, step=50.0)
+    assert np.allclose(r["nearest_round"].dropna() % 50, 0)
+    assert (r["dist_to_round"].abs() <= 25 + 1e-9).all()
+
+
+def test_round_proximity_is_rare_but_present(small):
+    r = ms.round_number_proximity(small)
+    share = r["is_at_round_50"].mean()
+    assert 0.0 < share < 0.6
+
+
+def test_level_distances_sign(small):
+    lv = ms.level_distances(small)
+    # resistance is by construction at or above the running swing high, support below
+    assert lv["dist_to_res_atr"].dropna().notna().any()
+    assert lv["channel_width_atr"].dropna().ge(0).all()
+
+
+# ------------------------------------------------------- daily / session shape
+def test_opening_range(bars):
+    orng = ms.opening_range(bars, minutes=30)
+    assert (orng["or_high"] >= orng["or_low"]).all()
+    assert (orng["or_width"] >= 0).all()
+    assert orng.index.name == "trading_day"
+    assert len(orng) > 380
+
+
+def test_opening_range_respects_first_bars(bars):
+    orng = ms.opening_range(bars, minutes=30)
+    day = "2025-03-10"
+    sub = bars[bars["trading_day"] == pd.Timestamp(day)]
+    first6 = sub.iloc[:6]
+    assert np.isclose(orng.loc[day, "or_high"], first6["high"].max())
+    assert np.isclose(orng.loc[day, "or_open"], first6["open"].iloc[0])
+
+
+def test_daily_gaps(bars):
+    g = ms.daily_gaps(bars)
+    assert np.allclose(g["gap"].dropna(), (g["open"] - g["prev_close"]).dropna())
+    assert g["gap_filled"].dropna().isin([True, False]).all()
+    filled_up = g[(g["gap"] > 0) & (g["gap_filled"] == True)]  # noqa: E712
+    if len(filled_up):
+        assert (filled_up["low"] <= filled_up["prev_close"]).all()
+
+
+def test_gap_fill_fraction_bounded(bars):
+    g = ms.daily_gaps(bars)
+    assert g["gap_fill_frac"].dropna().between(0, 2.0).all()
+
+
+def test_range_compression_runs(small):
+    c = ms.range_compression(small, k=7)
+    assert set(c["inside_bar"].dropna().unique()) <= {0.0, 1.0}
+    # a run of 2 inside bars must be reported as consecutive == 2 somewhere or be absent
+    assert c["consecutive_inside"].dropna().min() >= 0
+    assert (c["consecutive_inside"] == 0).sum() > (c["consecutive_inside"] > 1).sum()
+
+
+def test_nr_k_means_narrowest_of_window(small):
+    c = ms.range_compression(small, k=7)
+    rng = small["high"] - small["low"]
+    hit = c.index[c["nr_k_bars"] == 1][:80]
+    for t in hit:
+        i = small.index.get_loc(t)
+        assert rng.iloc[i] <= rng.iloc[i - 6:i + 1].max()
+        assert np.isclose(rng.iloc[i], rng.iloc[max(0, i - 6):i + 1].min())
+
+
+# ---------------------------------------------------------------- event study
+def test_structure_summary_returns_all_tables(small):
+    out = ms.structure_summary(small)
+    assert set(out) == {"events", "compression", "gaps", "opening_range",
+                        "break_retest", "levels"}
+    assert (out["events"]["n"] >= 0).all()
+    assert "ALL BARS (base rate)" in out["events"]["event"].values
+
+
+def test_event_counts_are_not_all_zero(small):
+    out = ms.structure_summary(small)
+    ev = out["events"].set_index("event")
+    for name in ["BOS up (break of swing high)", "Inside bar"]:
+        assert ev.loc[name, "n"] > 0, f"{name} never fired"

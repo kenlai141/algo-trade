@@ -133,6 +133,11 @@ def _init_gated(cache_dir: str) -> None:
     """Worker startup for the post-gate blocks: reads the frame §7 selected, not the raw one."""
     _CTX["gated"] = pd.read_parquet(Path(cache_dir) / "features_stationary.parquet").pipe(
         lambda d: d.set_index(d.columns[0]))
+    # hmm_regime fits on the raw close series, not the gated frame, so the post-gate
+    # workers still need the price column; _init_raw loads it for the stationarity phase
+    # but each initializer runs in a fresh worker, so duplicating it here is required.
+    bars = pd.read_parquet(Path(cache_dir) / "bars.parquet")
+    _CTX["close"] = bars.set_index(bars.columns[0])["close"]
     labs = pd.read_parquet(Path(cache_dir) / "labels.parquet")
     _CTX["labels"] = labs.set_index(labs.columns[0])
     _CTX["y"] = _CTX["labels"][f"label_{config.PRIMARY_HORIZON}"]

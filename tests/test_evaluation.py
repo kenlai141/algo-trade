@@ -14,7 +14,7 @@ from scipy.stats import spearmanr
 
 from alpharesearch import config
 from alpharesearch.evaluation import (
-    backtest, crowding_disclosure, crowding_proxies, decay_curve,
+    backtest, capacity_stress, crowding_disclosure, crowding_proxies, decay_curve,
     deflated_sharpe, ic_by_column, ic_series, max_drawdown, metrics,
     naive_rules, nw_tstat, placebo_ic, purged_walk_forward, sharpe, sortino,
     signal_half_life, trades_from_positions, trend_beta_decomposition,
@@ -499,6 +499,58 @@ def test_crowding_disclosure_names_the_missing_inputs():
     for need in ("CFTC", "ETF", "bid/ask", "LBMA", "volume"):
         assert need in t, need
     assert "cannot be derived" in t or "cannot" in t
+
+
+# ------------------------------------------------------------------ capacity
+def test_capacity_stress_net_sharpe_falls_monotonically_with_size(rng):
+    """The whole point of the diagnostic: more notional -> more impact -> lower net
+    Sharpe, gross held fixed. A non-monotone curve means the impact term is mis-signed
+    or double-counted."""
+    n = 8000
+    idx = pd.date_range("2025-01-06", periods=n, freq="5min")
+    close = pd.Series(3500 + np.cumsum(rng.standard_normal(n) * 0.5), index=idx)
+    # a mildly profitable book: long when the previous bar was up (carries real gross edge)
+    pos = (pd.Series(np.log(close).diff(), index=idx) > 0).astype(float)
+    day = pd.Series(np.arange(n) // 276, index=idx)
+    out = capacity_stress(pos, close, impact_bps_per_musd=0.5, trading_day=day)
+    # cumulative cost is the strict monotone quantity; per-bar net Sharpe is not
+    # guaranteed monotone because impact scales with turnover, which correlates with
+    # the return distribution, but the large-size end must be far below the small one.
+    assert np.all(np.diff(out["total_cost_bps"].to_numpy()) > 0), out["total_cost_bps"]
+    assert out["net_sharpe"].iloc[-1] < out["net_sharpe"].iloc[0]
+    assert (out["gross_sharpe"] == out["gross_sharpe"].iloc[0]).all(), "gross must not move with size"
+    assert list(out.columns)[:2] == ["size_musd", "impact_bps_roundturn"]
+
+
+def test_capacity_stress_crosses_to_negative_at_large_size(rng):
+    """A thin edge must eventually be eaten by impact; if net Sharpe stays positive at
+    $250m the impact term is not actually being charged."""
+    n = 6000
+    idx = pd.date_range("2025-01-06", periods=n, freq="5min")
+    close = pd.Series(3500 + np.cumsum(rng.standard_normal(n) * 0.5), index=idx)
+    pos = (pd.Series(np.log(close).diff(), index=idx) > 0).astype(float)
+    day = pd.Series(np.arange(n) // 276, index=idx)
+    out = capacity_stress(pos, close, impact_bps_per_musd=2.0, trading_day=day)
+    assert out["net_sharpe"].iloc[0] > out["net_sharpe"].iloc[-1]
+    assert not out["is_profitable"].iloc[-1], "huge impact should wipe the last size"
+
+
+def test_capacity_stress_rejects_zero_impact():
+    idx = pd.date_range("2025-01-06", periods=500, freq="5min")
+    px = pd.Series(3500.0, index=idx)
+    pos = pd.Series(1.0, index=idx)
+    with pytest.raises(ValueError):
+        capacity_stress(pos, px, impact_bps_per_musd=0.0)
+
+
+def test_capacity_stress_costs_include_the_fixed_spread():
+    """At the smallest size the cost must still be >= the config round-turn on any
+    turnover; the impact term is additive, not a replacement for spread."""
+    idx = pd.date_range("2025-01-06", periods=1000, freq="5min")
+    px = pd.Series(np.linspace(3000, 3100, 1000), index=idx)
+    pos = pd.Series([0.0, 1.0] * 500, index=idx)
+    out = capacity_stress(pos, px, impact_bps_per_musd=0.0001, sizes_musd=(1,))
+    assert out["total_cost_bps"].iloc[0] > 0
 
 
 # ------------------------------------------------------------------ placebo

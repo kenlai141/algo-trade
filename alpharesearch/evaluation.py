@@ -472,6 +472,74 @@ def metrics(res: pd.DataFrame, trading_day: pd.Series,
     }
 
 
+# ------------------------------------------------------------- capacity stress
+def capacity_stress(position: pd.Series, close: pd.Series,
+                    impact_bps_per_musd: float,
+                    sizes_musd: tuple[float, ...] = (1, 5, 10, 25, 50, 100, 250),
+                    trading_day: pd.Series | None = None,
+                    annual_bars: int = config.SHARPE_ANNUAL_BARS) -> pd.DataFrame:
+    """Net Sharpe and per-trade edge as the book scales, under a linear-impact model.
+
+    Capacity is the question a Sharpe ratio never answers: the same signal that earns
+    1.5 on a $1m book may be underwater at $100m because moving the market against
+    yourself grows with size. This sweeps an assumed notional and charges each unit of
+    turnover an extra `impact_bps_per_musd * size` on top of the fixed spread/slippage
+    cost, then re-runs the same return construction as `backtest`.
+
+    Units (this is where capacity models usually lie, so it is stated):
+      - returns are log-return units, exactly as `backtest` produces them;
+      - impact is quoted in basis points of price per $m of notional, i.e. a linear
+        (not square-root) market-impact curve. Linear is the conservative choice for a
+        single liquid instrument over a handful of bars; note that a realised
+        square-root law would flatten the curve and flatter the large sizes;
+      - one position unit == one contract-equivalent notionally equal to `size` $m, so
+        `|change in position|` is the number of units traded and each pays the impact.
+
+    `impact_bps_per_musd` must be positive; a zero value collapses the sweep to the
+    fixed-cost-only case and is rejected rather than silently returning a flat line.
+
+    Returns one row per size: DataFrame[size_musd, impact_bps_roundturn, total_cost_bps,
+    gross_sharpe, net_sharpe, sharpe_drop, cost_drag_bps_per_day, avg_trade_bps,
+    is_profitable]. `total_cost_bps` grows strictly with size by construction; net
+    Sharpe is not guaranteed to be pointwise monotone (impact rides turnover, which
+    correlates with the return distribution), but it falls far below gross as the book
+    scales - which is the crossing the reader is meant to see.
+    """
+    if impact_bps_per_musd <= 0:
+        raise ValueError("impact_bps_per_musd must be > 0; a zero impact assumption makes "
+                         "capacity infinite and the whole diagnostic meaningless")
+    pos = _align("position", position, close.index).astype(float).fillna(0.0)
+    held = pos.shift(1).fillna(0.0)
+    r = np.log(close).diff().fillna(0.0)
+    gross = held * r
+    chg = held.diff().fillna(held.abs()).abs()
+    if trading_day is None:
+        trading_day = pd.Series(0, index=close.index)
+    else:
+        trading_day = _align("trading_day", trading_day, close.index)
+    gross_sharpe = sharpe(gross, annual_bars)
+    fixed = chg * (config.COST_PER_SIDE / close)      # the cost `backtest` would charge
+    rows = []
+    for size in sizes_musd:
+        impact_roundturn = 2.0 * impact_bps_per_musd * size / 1e4   # entry + exit, return units
+        cost = fixed + chg * (impact_bps_per_musd * size / 1e4)
+        net = gross - cost
+        ns = sharpe(net, annual_bars)
+        n_tr = int((held != 0).sum())
+        rows.append({
+            "size_musd": float(size),
+            "impact_bps_roundturn": round(impact_roundturn * 1e4, 2),
+            "total_cost_bps": round(float(cost.sum() * 1e4), 2),
+            "gross_sharpe": round(gross_sharpe, 2),
+            "net_sharpe": round(ns, 2) if ns == ns else np.nan,
+            "sharpe_drop": round(gross_sharpe - ns, 2) if ns == ns else np.nan,
+            "cost_drag_bps_per_day": round(float(cost.groupby(trading_day).sum().mean() * 1e4), 2),
+            "avg_trade_bps": round(float(net.sum() / n_tr * 1e4), 2) if n_tr else np.nan,
+            "is_profitable": bool(ns == ns and ns > 0),
+        })
+    return pd.DataFrame(rows)
+
+
 # --------------------------------------------------- trend-beta decomposition
 def trend_beta_decomposition(net: pd.Series, close: pd.Series,
                              held: pd.Series | None = None) -> pd.DataFrame:

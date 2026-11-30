@@ -117,8 +117,13 @@ confirmation window — that reversion is definitional, not a tradable edge, and
 feature rationale. The genuinely informative rows are BOS / CHoCH / NR7 / round-number / gap, whose
 forward returns are measured from the confirmation bar onward.
 """),
-        code('''ss = MS.structure_summary(bars)
-print("EVENT STUDY - mean forward return (bps) and hit-rate after each structure event, "
+        md("""The extraction self-check and the annotated structure illustration live in the
+companion [`02_market_structure_verification.ipynb`](02_market_structure_verification.ipynb),
+which asserts the same primitives (pivots are true window extrema, BOS is a genuine cross, swings
+are causal, round levels are exact multiples) before drawing the graph. This report stays on results.
+"""),
+        code('''ss = MS.structure_summary(bars)'''),
+        code('''print("EVENT STUDY - mean forward return (bps) and hit-rate after each structure event, "
       "at horizons of 3/6/12 bars (a bar is 5 min):")
 ss["events"]'''),
         code('''print("COMPRESSION -> EXPANSION: P(next bar range > 1.5 ATR) and forward movement, "
@@ -129,6 +134,10 @@ print("OPENING RANGE - the first 30 minutes of each trading day vs the full day"
 ss["opening_range"]'''),
         code('''print("BREAK & RETEST mechanics - after a BOS-up, does price revisit the broken level, and does it hold?")
 ss["break_retest"]'''),
+        code('''print("PRIOR-DAY RANGE - when price reaches yesterday's high/low, does it BREAK THROUGH (continuation) "
+      "or get REJECTED (reversal)? follow_through_6 = share the reaction stuck 6 bars later "
+      "(breakout: still beyond the level; rejection: still had not broken through)")
+ss["prior_day_range"]'''),
         code('''print("DAILY GAPS by size bucket - the gap-fill claim, tested not asserted")
 ss["gaps"]'''),
         code('''print("STATIC LEVELS - clustered historical pivots; reversal_rate = does price bounce "

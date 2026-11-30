@@ -190,9 +190,37 @@ def test_nr_k_means_narrowest_of_window(small):
 def test_structure_summary_returns_all_tables(small):
     out = ms.structure_summary(small)
     assert set(out) == {"events", "compression", "gaps", "opening_range",
-                        "break_retest", "levels"}
+                        "break_retest", "prior_day_range", "levels"}
     assert (out["events"]["n"] >= 0).all()
     assert "ALL BARS (base rate)" in out["events"]["event"].values
+
+
+# ---------------------------------------------------------- prior-day range
+def test_prior_day_levels_is_previous_day(small):
+    lvl = ms.prior_day_levels(small)
+    days = small["trading_day"].drop_duplicates().tolist()
+    i = len(days) // 2
+    prev_hi = small.loc[small["trading_day"] == days[i - 1], "high"].max()
+    got = lvl.loc[small["trading_day"] == days[i], "prev_high"].iloc[0]
+    assert np.isclose(prev_hi, got)
+    # the first day has no prior day, so its level must be NaN (no look-ahead)
+    assert np.isnan(lvl.loc[small["trading_day"] == days[0], "prev_high"].iloc[0])
+
+
+def test_prior_day_range_event_table(small):
+    t = ms.prior_day_range(small)
+    assert len(t) == 4
+    assert set(t["event"]) == {"Breakout above prior-day high", "Rejection at prior-day high",
+                               "Breakdown below prior-day low", "Rejection at prior-day low"}
+    assert (t["n"] >= 0).all()
+    assert t["follow_through_6"].dropna().between(0, 1).all()
+
+
+def test_prior_day_range_at_most_one_event_per_day(small):
+    t = ms.prior_day_range(small).set_index("event")
+    ndays = small["trading_day"].nunique()
+    for name in ["Breakout above prior-day high", "Breakdown below prior-day low"]:
+        assert t.loc[name, "n"] <= ndays, f"{name} fired more than once per day"
 
 
 def test_event_counts_are_not_all_zero(small):

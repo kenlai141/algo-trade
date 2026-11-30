@@ -304,6 +304,74 @@ def opening_range(df: pd.DataFrame, minutes: int = 30,
     return out
 
 
+def prior_day_levels(bars: pd.DataFrame) -> pd.DataFrame:
+    """The previous trading day's high and low, mapped onto every bar of the current day.
+
+    The level intraday traders actually watch: yesterday's extremes. Shifted by one day so a
+    bar never sees its own (still-forming) day's high/low - that would be look-ahead. The first
+    trading day has no prior day and carries NaN.
+    """
+    day_hi = bars.groupby("trading_day")["high"].max()
+    day_lo = bars.groupby("trading_day")["low"].min()
+    lvl = pd.DataFrame({"prev_high": day_hi, "prev_low": day_lo}).shift(1)
+    return bars[["trading_day"]].join(lvl, on="trading_day")
+
+
+def prior_day_range(bars: pd.DataFrame, horizons=(3, 6, 12)) -> pd.DataFrame:
+    """Breakthrough vs rejection when price reaches the prior day's high or low.
+
+    Four first-touch-per-day events, scored with the same forward-return convention as
+    `structure_summary` (log forward return from close; `hit%` = share moving in the event's
+    implied direction). The extra `follow_through_6` column answers the actual question - once
+    the level is reached, does the reaction stick 6 bars later:
+
+    - breakout/breakdown: share still *beyond* the level (a real break, not a one-bar spike)
+    - rejection: share that had *not* broken through the level (the rejection held)
+
+    A rejection whose follow-through is high (keeps failing to break) and a breakout whose
+    follow-through is high (keeps holding beyond) is what makes the level tradable; ~0.5 on both
+    means yesterday's high/low is noise.
+    """
+    lvl = prior_day_levels(bars)
+    ph, pl = lvl["prev_high"], lvl["prev_low"]
+    td, close = bars["trading_day"], bars["close"]
+
+    brk_up = (close > ph) & ph.notna()
+    brk_dn = (close < pl) & pl.notna()
+    # touched the level intrabar but closed back on the inside: a rejection, not a break
+    rej_hi = (bars["high"] >= ph) & (close < ph) & ph.notna()
+    rej_lo = (bars["low"] <= pl) & (close > pl) & pl.notna()
+
+    def first_per_day(mask: pd.Series) -> pd.Series:
+        return (mask & (mask.groupby(td).cumsum() == 1)).fillna(False).astype(bool)
+
+    fwd = {h: _fwd(close, h) for h in horizons}
+    close_6, high_6, low_6 = close.shift(-6), bars["high"].shift(-6), bars["low"].shift(-6)
+
+    specs = [
+        ("Breakout above prior-day high", first_per_day(brk_up), +1, close_6 > ph),
+        ("Rejection at prior-day high", first_per_day(rej_hi), -1, high_6 < ph),
+        ("Breakdown below prior-day low", first_per_day(brk_dn), -1, close_6 < pl),
+        ("Rejection at prior-day low", first_per_day(rej_lo), +1, low_6 > pl),
+    ]
+    rows = []
+    for name, m, direction, stick in specs:
+        row = {"event": name, "n": int(m.sum()), "dir": "+" if direction > 0 else "-"}
+        for h in horizons:
+            f = fwd[h][m].dropna()
+            if len(f) == 0:
+                row[f"fwd{h}_bps"] = row[f"fwd{h}_hit%"] = row[f"fwd{h}_t"] = np.nan
+            else:
+                row[f"fwd{h}_bps"] = round(float(f.mean() * 1e4), 2)
+                row[f"fwd{h}_hit%"] = round(float((np.sign(f) == direction).mean() * 100), 1)
+                row[f"fwd{h}_t"] = (round(float(f.mean() / (f.std() / np.sqrt(len(f)))), 2)
+                                     if len(f) > 30 and f.std() > 0 else np.nan)
+        n = int(m.sum())
+        row["follow_through_6"] = round(float((stick & m).sum() / n), 3) if n else np.nan
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def daily_gaps(df: pd.DataFrame) -> pd.DataFrame:
     """Gap between today's first open and the prior day's last close."""
     g = df.groupby("trading_day").agg(open=("open", "first"),
@@ -478,4 +546,5 @@ def structure_summary(df: pd.DataFrame, horizons=(3, 6, 12)) -> dict[str, pd.Dat
     lv = level_clusters(df).head(12)
 
     return {"events": events, "compression": comp_tbl, "gaps": gap_tbl,
-            "opening_range": or_tbl, "break_retest": retest_tbl, "levels": lv}
+            "opening_range": or_tbl, "break_retest": retest_tbl,
+            "prior_day_range": prior_day_range(df, horizons), "levels": lv}

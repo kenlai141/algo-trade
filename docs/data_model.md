@@ -29,23 +29,23 @@ Source file: `XAUUSD_M5_HKT.csv` (`config.DATA_PATH`).
 Produced by [`data.prepare()`](../alpharesearch/data.py) — the pipeline
 `load_bars → add_trading_day → add_sessions → bar_index`.
 
-| Column | Type | Meaning | Defined by |
-|---|---|---|---|
-| `datetime` | naive DatetimeIndex | Bar start, HKT wall clock | `load_bars` |
-| `open` | float64 | Open price (entry reference) | `load_bars` |
-| `high` | float64 | High price | `load_bars` |
-| `low` | float64 | Low price | `load_bars` |
-| `close` | float64 | Close price | `load_bars` |
-| `volume` | float64 | Tick volume | `load_bars` |
-| `trading_day` | date | NY-to-NY session bucket | `add_trading_day` |
-| `session` | Categorical(ordered) | One of 8 session buckets | `add_sessions` |
-| `hour` | int | HKT hour of day | `add_sessions` |
-| `minute` | int | HKT minute of hour | `add_sessions` |
-| `tod_min` | int | HKT minute of day (`hour*60 + minute`) | `add_sessions` |
-| `dow` | int | Day of week, Mon=0 … Sun=6 | `add_sessions` |
-| `bar_of_day` | int64 | Ordinal within `trading_day` (0-based) | `bar_index` |
-| `bars_in_day` | int64 | Total bars in that `trading_day` | `bar_index` |
-| `bar_from_end` | int64 | Bars remaining until day end | `bar_index` |
+| Column         | Type                 | Meaning                                | Defined by        |
+|----------------|----------------------|----------------------------------------|-------------------|
+| `datetime`     | naive DatetimeIndex  | Bar start, HKT wall clock              | `load_bars`       |
+| `open`         | float64              | Open price (entry reference)           | `load_bars`       |
+| `high`         | float64              | High price                             | `load_bars`       |
+| `low`          | float64              | Low price                              | `load_bars`       |
+| `close`        | float64              | Close price                            | `load_bars`       |
+| `volume`       | float64              | Tick volume                            | `load_bars`       |
+| `trading_day`  | date                 | NY-to-NY session bucket                | `add_trading_day` |
+| `session`      | Categorical(ordered) | One of 8 session buckets               | `add_sessions`    |
+| `hour`         | int                  | HKT hour of day                        | `add_sessions`    |
+| `minute`       | int                  | HKT minute of hour                     | `add_sessions`    |
+| `tod_min`      | int                  | HKT minute of day (`hour*60 + minute`) | `add_sessions`    |
+| `dow`          | int                  | Day of week, Mon=0 … Sun=6             | `add_sessions`    |
+| `bar_of_day`   | int64                | Ordinal within `trading_day` (0-based) | `bar_index`       |
+| `bars_in_day`  | int64                | Total bars in that `trading_day`       | `bar_index`       |
+| `bar_from_end` | int64                | Bars remaining until day end           | `bar_index`       |
 
 ### Integrity rules (`load_bars`)
 - Duplicate `datetime` rows are dropped, then sorted by index.
@@ -75,16 +75,16 @@ high-priority windows are claimed first so LBMA fix windows win over the broader
 London buckets they overlap. With this ordering the eight buckets tile all 24 London
 hours with no gap; unclaimed bars fall back to `asia`.
 
-| Priority | Session | Window | Zone |
-|---|---|---|---|
-| 1 | `lbma_am` | 10:30–11:00 | Europe/London |
-| 2 | `lbma_pm` | 15:00–15:30 | Europe/London |
-| 3 | `ny_am` | 08:30–11:30 | America/New_York |
-| 4 | `ny_pm` | 11:30–17:00 | America/New_York |
-| 5 | `late_ny` | 17:00–22:00 | America/New_York |
-| 6 | `london_am` | 08:00–10:30 | Europe/London |
-| 7 | `london_pm` | 11:00–15:00 | Europe/London |
-| 8 | `asia` | 00:00–08:00 | Europe/London (also fallback) |
+| Priority | Session     | Window      | Zone                          |
+|----------|-------------|-------------|-------------------------------|
+| 1        | `lbma_am`   | 10:30–11:00 | Europe/London                 |
+| 2        | `lbma_pm`   | 15:00–15:30 | Europe/London                 |
+| 3        | `ny_am`     | 08:30–11:30 | America/New_York              |
+| 4        | `ny_pm`     | 11:30–17:00 | America/New_York              |
+| 5        | `late_ny`   | 17:00–22:00 | America/New_York              |
+| 6        | `london_am` | 08:00–10:30 | Europe/London                 |
+| 7        | `london_pm` | 11:00–15:00 | Europe/London                 |
+| 8        | `asia`      | 00:00–08:00 | Europe/London (also fallback) |
 
 `session` is an **ordered** Categorical with category order given by
 `config.SESSION_ORDER`:
@@ -97,13 +97,13 @@ hours with no gap; unclaimed bars fall back to `asia`.
 Produced by [`data.make_labels()`](../alpharesearch/data.py). One row per bar (same
 index as `bars`), one column per horizon.
 
-| Column | Meaning |
-|---|---|
-| `label_5m` | Forward open→open log return over 1 bar |
-| `label_10m` | …over 2 bars |
+| Column      | Meaning                                                      |
+|-------------|--------------------------------------------------------------|
+| `label_5m`  | Forward open→open log return over 1 bar                      |
+| `label_10m` | …over 2 bars                                                 |
 | `label_15m` | …over 3 bars (**primary horizon**, `config.PRIMARY_HORIZON`) |
-| `label_30m` | …over 6 bars |
-| `label_60m` | …over 12 bars |
+| `label_30m` | …over 6 bars                                                 |
+| `label_60m` | …over 12 bars                                                |
 
 Horizons (in 5-min bars) come from `config.HORIZONS`.
 
@@ -131,19 +131,19 @@ The cache builder [`scripts/build_cache.py`](../scripts/build_cache.py) writes t
 to `config.CACHE_DIR` (`data_cache/`, **git-ignored**, regenerable). Each has a
 `schemas`-style `sha256` recorded in `data_cache/manifest.json`.
 
-| Artifact | Contents |
-|---|---|
-| `bars.parquet` | Section 2 frame |
-| `labels.parquet` | Section 5 frame |
-| `features.parquet` | Raw causal feature frame |
-| `features_stationary.parquet` | Post–stationarity-gate features |
-| `regimes.parquet` | vol / trend / compression / session / hmm labels + `*_h` + `*_f*` |
-| `stationarity.parquet` | ADF/KPSS gate results per feature |
-| `ic.parquet` | Information-coefficient per feature per horizon |
-| `decay.parquet` | Predictive-decay curves |
-| `fold_stability.parquet` | Walk-forward IC stability + PSI per feature |
-| `redundancy.parquet` | Correlation-cluster dedup decisions |
-| `manifest.json` | Artifact hashes + fold metadata |
+| Artifact                      | Contents                                                          |
+|-------------------------------|-------------------------------------------------------------------|
+| `bars.parquet`                | Section 2 frame                                                   |
+| `labels.parquet`              | Section 5 frame                                                   |
+| `features.parquet`            | Raw causal feature frame                                          |
+| `features_stationary.parquet` | Post–stationarity-gate features                                   |
+| `regimes.parquet`             | vol / trend / compression / session / hmm labels + `*_h` + `*_f*` |
+| `stationarity.parquet`        | ADF/KPSS gate results per feature                                 |
+| `ic.parquet`                  | Information-coefficient per feature per horizon                   |
+| `decay.parquet`               | Predictive-decay curves                                           |
+| `fold_stability.parquet`      | Walk-forward IC stability + PSI per feature                       |
+| `redundancy.parquet`          | Correlation-cluster dedup decisions                               |
+| `manifest.json`               | Artifact hashes + fold metadata                                   |
 
 ---
 

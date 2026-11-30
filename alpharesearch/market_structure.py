@@ -441,7 +441,8 @@ def structure_summary(df: pd.DataFrame, horizons=(3, 6, 12)) -> dict[str, pd.Dat
 
     orng = opening_range(df)
     or_tbl = pd.DataFrame({
-        "metric": ["median OR width / day range", "P(close > OR high)", "P(close < OR low)",
+        "metric": ["median day range / OR width (expansion beyond OR)", "P(close > OR high)",
+                   "P(close < OR low)",
                    "P(close outside OR)", "median OR width (USD)", "median day range (USD)",
                    "days"],
         "value": [round(float(orng["range_or_ratio"].median()), 3),

@@ -110,6 +110,12 @@ Every "price action" claim traders make is a *falsifiable empirical statement*. 
 computes them from the data rather than asserting them: break-and-retest success, round-number
 reaction, NR-style compression → expansion, and gap-fill rates. If a mechanic does not show up
 here, it does not get used as a feature rationale later.
+
+**Read the swing rows carefully.** `Confirmed swing high` / `Confirmed swing low` show large
+forward reversion (|t| ≈ 65) because a pivot *is by construction* the local extremum of its
+confirmation window — that reversion is definitional, not a tradable edge, and it is excluded from
+feature rationale. The genuinely informative rows are BOS / CHoCH / NR7 / round-number / gap, whose
+forward returns are measured from the confirmation bar onward.
 """),
         code('''ss = MS.structure_summary(bars)
 print("EVENT STUDY - mean forward return (bps) and hit-rate after each structure event, "
@@ -118,10 +124,10 @@ ss["events"]'''),
         code('''print("COMPRESSION -> EXPANSION: P(next bar range > 1.5 ATR) and forward movement, "
       "narrow-range bar vs the base rate")
 ss["compression"]'''),
-        code('''print("OPENING RANGE - the first 30 minutes each session")
-ss["opening_range"]
-print()
-print("BREAK & RETEST mechanics")
+        code('''# a middle ss[...] would be computed and discarded, so each table is its own cell's last expression
+print("OPENING RANGE - the first 30 minutes of each trading day vs the full day")
+ss["opening_range"]'''),
+        code('''print("BREAK & RETEST mechanics - after a BOS-up, does price revisit the broken level, and does it hold?")
 ss["break_retest"]'''),
         code('''print("DAILY GAPS by size bucket - the gap-fill claim, tested not asserted")
 ss["gaps"]'''),
@@ -148,18 +154,22 @@ no kill criterion is not a hypothesis.
 
 | ID | Statement | Economic rationale | Feature(s) | Dir | Horizon | Regime gate | Falsified if |
 |----|-----------|--------------------|------------|-----|---------|-------------|--------------|
-| H1 | London-open continuation | Institutional flow at LDN fix persists | `ema_slope_20`, `tsm_1` | + | 15m | `trend_up`/`down` | cond. IC ≤ 0 in-gate |
+| H1 | London-open continuation | Institutional flow at LDN fix persists [Andersen & Bollerslev 1997; Ito & Hashimoto 2006] | `ema_slope_20`, `tsm_1` | + | 15m | `trend_up`/`down` | cond. IC ≤ 0 in-gate |
 | H2 | NY late-hour reversion | End-of-day de-risking reverses intraday move | `dev_from_day_open_atr`, `z_close_288` | − | 15m | `vol_mid` | net EV ≤ cost |
 | H3 | NR compression → expansion breakout | Energy stored in a narrow range releases directionally | `nr_12`, `squeeze`, `breakout_dist_h` | + | 30m | `compressed` | expansion prob ≤ base |
-| H4 | Round-number rejection | Resting interest at $50/$100 grid repels price | `is_at_round_50`, `is_at_round_100` | − | 15m | any | reversal_rate ≤ base |
+| H4 | Round-number rejection | Resting interest at $50/$100 grid repels price [Giannakis 1998; Birz & Wu 2006] | `is_at_round_50`, `is_at_round_100` | − | 15m | any | reversal_rate ≤ base |
 | H5 | Gap-fill | Open gaps mean-revert toward prior close | `gap_atr` | − | 60m | any | fill rate ≈ 0 |
 | H6 | Deviation-from-VWAP reversion (trendless) | In an efficient range, stretched price reverts | `z_vwap_288` | − | 15m | `trendless` | cond. IC ≤ 0 in-gate |
 | H7 | Trend-follow only in high vol | Breakouts carry only when expansion supports them | `adx_14_h1`, `efficiency_ratio_288` | + | 30m | `vol_high` | net Sharpe ≤ 0 gated |
-| H8 | Post-LBMA-fix drift | Fix-printing induces a short directional drift | `session_lbma_*` fwd ret | + | 15m | any | fwd t ≤ 2 |
+| H8 | Post-LBMA-fix drift | Fix-printing induces a short directional drift [Neely & Wicker 2001] | `session_lbma_*` fwd ret | + | 15m | any | fwd t ≤ 2 |
 | H9 | Day-of-week (Mon/Thu) | Weekly flow scheduling biases specific days | `dow` | ± | 15m | any | t ≤ 2 across days |
 | H10 | ER regime-switch between H3/H6 | Efficiency ratio tells trend from range | `efficiency_ratio_288` | gate | 15m | n/a | gated ≤ ungated IC |
 
 §12 tests the *regime gates*; §13–§17 score the *features*; §23 returns a verdict per row.
+
+Bracketed sources above are short-form; the full bibliography lives in
+[`../docs/references.md`](../docs/references.md) (session / round-number / intraday-periodicity
+sections), cross-referenced rather than duplicated here.
 """),
 
         md("""## §5 Evaluation design

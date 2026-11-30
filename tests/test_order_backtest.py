@@ -107,3 +107,27 @@ def test_entry_bar_same_bar_stop():
     assert t["exit_reason"] == "stop"
     assert np.isclose(t["exit_px"], 98.0)
     assert t["ret_net"] < 0
+
+
+# --------------------------------------- Group C: session/time exit contract
+def test_time_exit():
+    # never hits stop 98 or target 108; exits on a session/time rule
+    bars = mk_bars([(100, 100.5, 99.5, 100),
+                    (100, 101, 99, 100),
+                    (100, 101, 99, 100)])
+    e = entries_for(bars, [1, 0, 0], [100.0, np.nan, np.nan])
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=8.0, max_hold_bars=2, flat_buffer=1)
+    assert res["trades"].iloc[0]["exit_reason"] in ("time", "flat_close", "eod")
+
+
+def test_flat_at_close_no_position_crosses_day():
+    # default flat_buffer=6 puts every bar of this short frame in the flat zone, so a live
+    # position is force-closed at the entry bar and never carried to the last bar
+    bars = mk_bars([(100, 100.5, 99.5, 100),
+                    (100, 101, 99, 100),
+                    (100, 101, 99, 100)])
+    e = entries_for(bars, [1, 0, 0], [100.0, np.nan, np.nan])
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=100.0,
+                         max_hold_bars=99, flat_buffer=6)
+    assert (res["path"]["pos"].iloc[-1] == 0)
+    assert res["trades"].iloc[0]["exit_reason"] == "flat_close"

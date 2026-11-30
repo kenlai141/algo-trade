@@ -22,11 +22,12 @@ control, and a deflated-Sharpe penalty for the number of things we tried?**
 
 Three findings established before a single signal is scored, from §0 of the design:
 
-- the 5-minute return series is near a random walk (lag-1 autocorrelation ≈ +0.007, sign-flip
-  rate ≈ 0.51), so any edge must be **conditional** on regime or state, not unconditional;
+- the 5-minute return series is near a random walk (lag-1 autocorrelation ≈ +0.004, sign-flip
+  rate ≈ 0.50), so any edge must be **conditional** on regime or state, not unconditional;
 - the round-turn cost (0.40 USD) is ≈ 1.24× the σ of a single 5-minute log return at mid-
   sample prices, which means the cost model alone can kill an otherwise real edge;
-- gold rose ≈ 113% across the sample, so every long-leaning result is reported against a
+- gold rose ≈ +113% peak-to-trough (2618 → 5588, peaking Jan-2026) but only ≈ +48% net across the
+  sample (a ≈ −30% retrace off that high), so every long-leaning result is reported against a
   trend-beta decomposition (§22) that asks how much of it is just "being long gold".
 """),
 
@@ -261,7 +262,8 @@ a reader can see them without opening source.
   purge = longest horizon, embargo = 24 bars. Splitting on days, not bars, prevents training on the
   afternoon of a day you also test on.
 - **Drift confound:** every headline result is reported against a trend-beta decomposition; the
-  sample rose ≈ 113%, so "being long" is the null, not the finding.
+  sample rose ≈ +113% peak-to-trough but only ≈ +48% net (≈ −30% retrace off the Jan-2026 high), so
+  "being long" is the null, not the finding.
 """),
         code('''# the one number that decides whether intraday holding is viable: cost in units of sigma
 sigma5 = float(np.log(bars["close"]).diff().std())

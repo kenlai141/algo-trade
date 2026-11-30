@@ -6,7 +6,7 @@ from alpharesearch.data import add_sessions, aggregate, bar_index, load_bars, ma
 
 
 def test_load_shape_and_columns(bars):
-    assert bars.shape[0] == 111999
+    assert bars.shape[0] == 132671
     assert list(bars.columns[:5]) == ["open", "high", "low", "close", "volume"]
     assert bars.index.is_monotonic_increasing
 
@@ -25,7 +25,7 @@ def test_volume_is_unusable(bars):
 
 
 def test_trading_day_count(bars):
-    assert bars["trading_day"].nunique() == 415
+    assert bars["trading_day"].nunique() == 491
 
 
 def test_trading_day_is_single_block(bars):
@@ -38,7 +38,7 @@ def test_trading_day_is_single_block(bars):
 def test_trading_day_bars_distribution(bars):
     g = bars.groupby("trading_day").size()
     assert g.median() == 276
-    assert g.max() == 276
+    assert g.max() <= 277  # 276 is the standard 23h day; DST-transition days print one extra bar
     assert g.min() >= 12  # holidays / early closes
 
 

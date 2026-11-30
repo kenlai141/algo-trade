@@ -19,22 +19,22 @@ These are binding. An implementer must not re-decide them.
 | Fact                                | Value                                                                        |
 |-------------------------------------|------------------------------------------------------------------------------|
 | File                                | `XAUUSD_M5_HKT.csv`                                                          |
-| Rows                                | 111,999                                                                      |
+| Rows                                | 132,671                                                                      |
 | Columns                             | `datetime, open, high, low, close, volume`                                   |
-| Range                               | 2025-01-02 06:00 → 2026-08-01 04:55                                          |
+| Range                               | 2025-01-02 06:00 → 2026-11-14 04:55                                          |
 | Timestamp timezone                  | HKT / `Asia/Hong_Kong` (UTC+8, no DST)                                       |
 | `volume`                            | **100% zeros** → no volume features permitted                                |
-| Trading days                        | 415                                                                          |
-| Bars per trading day                | min 12, median 276, max 276                                                  |
-| Dominant session shape              | first bar 06:00 (403 days), last bar 04:55 (358 days) / 05:55 (35 days, DST) |
-| Inter-bar gaps                      | 5 min ×111,584; 3.9 h ×315 (day boundary); ~3 h ×67 (holiday)                |
-| 5-min log-return σ                  | 0.00092                                                                      |
-| Annualised vol                      | 24.2% (√(276×252) scaling)                                                   |
-| Return autocorrelation lag1/2/12/48 | +0.0069 / −0.0067 / −0.0016 / +0.0040                                        |
-| Sign-flip rate                      | 0.5097 (≈ random walk at 1-bar scale)                                        |
-| Price min → max                     | 2618.498 → 5587.628 (≈ +113% sample drift)                                   |
+| Trading days                        | 491                                                                          |
+| Bars per trading day                | min 12, median 276, max 277                                                  |
+| Dominant session shape              | first bar 06:00 (481 days), last bar 04:55 (425 days) / 05:55 (40 days, DST) |
+| Inter-bar gaps                      | 5 min ×132,181; >1 h ×483 (day boundary + holidays)                          |
+| 5-min log-return σ                  | 0.00090                                                                      |
+| Annualised vol                      | 23.8% (√(276×252) scaling)                                                   |
+| Return autocorrelation lag1/2/12/48 | +0.0036 / −0.0069 / −0.0011 / +0.0037                                        |
+| Sign-flip rate                      | 0.5042 (≈ random walk at 1-bar scale)                                        |
+| Price min → max                     | 2618.498 → 5587.628 (+113% peak-to-trough, peak 2026-01-29; +48% net endpoint, −30% retrace) |
 
-**Design consequence:** lag-1 autocorrelation of ~0.007 and a 51% sign-flip rate mean raw 5-bar returns are near-efficient (see [`docs/references.md`](../../references.md#random-walk--near-efficiency-baseline), random-walk baseline). Any edge must come from **conditional** structure (regime- or state-dependent), not unconditional linear predictability. The report must lead with this.
+**Design consequence:** lag-1 autocorrelation of ~0.004 and a 50% sign-flip rate mean raw 5-bar returns are near-efficient (see [`docs/references.md`](../../references.md#random-walk--near-efficiency-baseline), random-walk baseline). Any edge must come from **conditional** structure (regime- or state-dependent), not unconditional linear predictability. The report must lead with this.
 
 ### 0.2 Trading-day convention
 
@@ -150,7 +150,7 @@ docs/
 data_cache/                   # parquet
 ```
 
-**Index contract:** every series/frame returned by the package is indexed by the raw `DatetimeIndex` (naive, HKT wall clock) of the source CSV, length == 111,999, unless the function name ends in `_daily`, which is indexed by `trading_day`. Tests assert this.
+**Index contract:** every series/frame returned by the package is indexed by the raw `DatetimeIndex` (naive, HKT wall clock) of the source CSV, length == 132,671, unless the function name ends in `_daily`, which is indexed by `trading_day`. Tests assert this.
 
 ---
 
@@ -209,7 +209,7 @@ import numpy as np, pandas as pd
 from alpharesearch.data import load_bars, add_trading_day, add_sessions, aggregate
 
 def test_load_shape_and_columns(bars):
-    assert bars.shape[0] == 111999
+    assert bars.shape[0] == 132671
     assert list(bars.columns[:5]) == ["open", "high", "low", "close", "volume"]
     assert bars.index.is_monotonic_increasing
 
@@ -219,7 +219,7 @@ def test_no_negative_or_nan_ohlc(bars):
     assert (bars["low"]  <= bars[["open","close"]].min(axis=1)).all()
 
 def test_trading_day_count(bars):
-    assert add_trading_day(bars)["trading_day"].nunique() == 415
+    assert add_trading_day(bars)["trading_day"].nunique() == 491
 
 def test_trading_day_is_single_block(bars):
     """Each (trading_day, clock) pair appears at most once — proves the -6h shift
@@ -351,7 +351,7 @@ def make_labels(df: pd.DataFrame, horizons: dict[str, int] | None = None) -> pd.
 - [ ] **Step 4: Run tests**
 
 Run: `.venv/bin/python -m pytest tests/test_data.py -q`
-Expected: PASS (7 passed). If `test_trading_day_count` reports ≠ 415, the shift is wrong — fix before continuing.
+Expected: PASS (7 passed). If `test_trading_day_count` reports ≠ 491, the shift is wrong — fix before continuing.
 
 - [ ] **Step 5: Commit**
 
@@ -565,7 +565,7 @@ Rule: **no feature may be added without an entry in `FEATURE_SPECS` and `FAMILY`
 - Create: `alpharesearch/stationarity.py`
 - Test: `tests/test_stationarity.py`
 
-Rationale: a feature with a unit root produces an in-sample IC that is aartifact of the +113% price drift, not a signal. This gate is what stops the trend-beta masquerade.
+Rationale: a feature with a unit root produces an in-sample IC that is aartifact of the +113% peak-to-trough price drift (≈ +48% net after the ≈ −30% retrace off the Jan-2026 high), not a signal. This gate is what stops the trend-beta masquerade.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1067,7 +1067,7 @@ Notebook cells are built programmatically via a small `nbformat` builder script 
 ## Task 12 — Notebook: Part II Features (sections 6–9)
 
 - **§6** Feature dictionary rendered from `FEATURE_SPECS`/`FAMILY`; coverage/NaN profile per feature.
-- **§7** Stationarity gate — `stationarity_report()` table, count of features killed or transformed, the ADF/KPSS scatter, before/after distributions of a representative feature. Explicit: this is what prevents the +113% drift from faking momentum alpha.
+- **§7** Stationarity gate — `stationarity_report()` table, count of features killed or transformed, the ADF/KPSS scatter, before/after distributions of a representative feature. Explicit: this is what prevents the +113% peak-to-trough drift (+48% net) from faking momentum alpha.
 - **§8** Redundancy — correlation heatmap, clustered groups, VIF table, effective-dimensionality statement ("42 features reduce to N independent bets").
 - **§9** Drift/stability — PSI vs fold-0 per feature, KS test, fold-wise IC sign-consistency, the kill list with reasons.
 

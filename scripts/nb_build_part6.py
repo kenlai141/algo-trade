@@ -12,9 +12,10 @@ def part6():
         md("""## §22 Failure analysis: where the money is lost
 
 Before any verdict, decompose the result. The single most important control in this whole report is
-the **trend-beta decomposition**: gold rose ≈ 113%, so a long-leaning intraday signal earns that
-drift for free. Only the residual is selection skill. If the residual Sharpe is ~0, there is no
-edge — there is just being long gold on the right hours.
+the **trend-beta decomposition**: gold rose ≈ +113% peak-to-trough but only ≈ +48% net (a ≈ −30%
+retrace off the Jan-2026 high), so a long-leaning intraday signal earns that drift for free. Only the
+residual is selection skill. If the residual Sharpe is ~0, there is no edge — there is just being long
+gold on the right hours.
 """),
         code('''# trend-beta: how much of the net P&L is just directional exposure to gold?
 tb = E.trend_beta_decomposition(net, CLOSE, held=res["pos"])
@@ -121,8 +122,8 @@ several of them are exactly where a real intraday gold edge would live.
   fires. §20 stresses cost ×2–×3 but cannot observe the true realised spread.
 - **Regimes are causal but backward-looking windows.** Early-sample states are under-estimated; the
   HMM mapping is per-fold and can still permute on thin folds.
-- **One instrument, one horizon family, one ~19-month window.** No cross-sectional control, no
-  out-of-sample future regime (e.g. a rate cycle unlike this one). 415 trading days is a small N for
+- **One instrument, one horizon family, one ~23-month window.** No cross-sectional control, no
+  out-of-sample future regime (e.g. a rate cycle unlike this one). 491 trading days is a small N for
   a 15-minute edge that must clear cost 24× a day.
 - **Multiple-testing honesty has limits.** The DSR prices the trials we logged, not the ones we did
   not. A negative result here is more trustworthy than a positive one, precisely because the controls

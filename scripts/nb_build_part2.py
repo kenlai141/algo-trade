@@ -33,7 +33,8 @@ print(f"\\nfeatures fully populated after warm-up (<1% NaN): {int((feat.isna().m
         md("""## §7 Stationarity gate
 
 This is the anti-trend-beta-masquerade section. A feature with a unit root carries the +113%
-price drift, so its in-sample IC is a *price-trend artifact*, not a signal. For each feature we
+peak-to-trough price drift (≈ +48% net after the ≈ −30% retrace off the Jan-2026 high), so its
+in-sample IC is a *price-trend artifact*, not a signal. For each feature we
 run ADF (reject ⇒ stationary) and KPSS (fail-to-reject ⇒ stationary) on the raw series, pick the
 mildest transform from `TRANSFORMS` that makes it stationary, and only then score it. The gate is
 what turns "momentum alpha" back into "gold went up".

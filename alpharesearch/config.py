@@ -82,3 +82,12 @@ STABILITY_MAX_PSI = 0.25
 
 VOL_TARGET_PER_BAR = 0.0005    # scale positions so per-bar risk is constant
 SIZE_CAP = 1.0
+
+# ---- order-based (path-aware) backtest defaults, spec 2026-11-30 section 5.3 ----
+# Defaults live here rather than in the function signature so the report can sweep
+# stop/target geometry as a named, logged set of trials that increments config.TRIALS
+# honestly for the Deflated Sharpe.
+ORDER_STOP_ATR      = 1.0    # default stop distance, in ATR units
+ORDER_TARGET_ATR    = 2.0    # default target distance, in ATR units (~2R)
+ORDER_MAX_HOLD_BARS = 24     # 2h ceiling; still subject to flat-at-close
+BREAKOUT_TRIGGER    = "prev_high"   # documents the H11 level source

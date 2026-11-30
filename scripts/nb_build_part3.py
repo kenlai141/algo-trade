@@ -41,6 +41,21 @@ for axis in ["trend", "vol", "compression", "hmm"]:
                      "mean_fwd_ret_bps": round(sub["lab"].mean() * 1e4, 3),
                      "mean_abs_move_bps": round(sub["mv"].mean() * 1e4, 2)})
 pd.DataFrame(rows)'''),
+        md("""### §10 charts: each regime axis through time
+
+The three axes are drawn on one template - price with the regime bands shaded, over the quantitative
+driver that defines the bucketing - so they read side by side:
+
+- **Volatility** - annualised 1-day realised vol with the 30/70/90 percentile bands that set
+  `vol_low…extreme` shaded in; vol is strongly non-stationary (roughly 6% -> 114% across the sample).
+- **Trend** - `trend_up/down/trendless` bands off the ADX-gated EMA slope, with ADX(14) and the cut = 20
+  threshold below; ~60% of bars count as "trending" yet only about half point up, i.e. direction is
+  close to a coin-flip - a live near-efficiency check.
+- **Session** - the Asia -> London -> NY clock over a zoomed recent window (it is cyclical, so full-sample
+  shading would be a rainbow); the move concentrates in the LBMA PM fix and NY AM, not in Asia.
+
+All three are **descriptive**: they show *where* a conditional edge could hide, not that one does. The
+value test is the conditional-IC ablation in §12."""),
         code('''# a regime panel over price: shade the vol-high state so the reader sees it is not random
 fig, ax = plt.subplots(figsize=(13, 4))
 ax.plot(bars.index, bars["close"], lw=0.4, color="#333")

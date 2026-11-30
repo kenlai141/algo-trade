@@ -202,3 +202,30 @@ def test_stats_present(bars):
     e = prior_day_breakout_entries(sub)
     res = order_backtest(sub, e)
     assert set(["n_trades", "net_sharpe", "max_drawdown", "win_rate"]) <= set(res["stats"])
+
+
+# ---------------------------------- Group B: no hindsight, ATR frozen at entry
+def test_no_hindsight_exit():
+    # stop hit at bar 1; a huge favorable move at bar 2 must NOT move the exit to bar 2
+    bars = mk_bars([(100, 100.5, 99.5, 100),
+                    (100, 101, 98, 100),      # stop 98 hit here
+                    (200, 201, 199, 200)])    # enormous later rally - irrelevant
+    e = entries_for(bars, [1, 0, 0], [100.0, np.nan, np.nan])
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=50.0, flat_buffer=1)
+    t = res["trades"].iloc[0]
+    assert t["exit_ts"] == bars.index[1]
+    assert np.isclose(t["exit_px"], 98.0)
+
+
+def test_atr_frozen_at_entry():
+    # ATR explodes after entry; stop/target were set from the ENTRY bar's ATR (a=1)
+    bars = mk_bars([(100, 100.5, 99.5, 100),
+                    (100, 100.6, 99.9, 100),
+                    (100, 101, 98, 100)])
+    a = pd.Series([1.0, 100.0, 100.0], index=bars.index)
+    e = entries_for(bars, [1, 0, 0], [100.0, np.nan, np.nan])
+    res = order_backtest(bars, e, atr=a, stop_atr=2.0, target_atr=4.0, flat_buffer=1)
+    t = res["trades"].iloc[0]
+    # risk was 2.0 (a=1 at entry), stop 98 -> bar2 low 98 stops out at 98, not a 100-ATR stop
+    assert np.isclose(t["exit_px"], 98.0)
+    assert t["exit_reason"] == "stop"

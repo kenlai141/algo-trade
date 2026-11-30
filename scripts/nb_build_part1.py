@@ -156,7 +156,7 @@ ax.set_xlabel("CLV"); plt.tight_layout(); plt.show()'''),
 
         md("""## §4 Hypothesis catalog
 
-Ten falsifiable hypotheses, fixed before testing. Each carries the feature(s) that encode it,
+Eleven falsifiable hypotheses, fixed before testing. Each carries the feature(s) that encode it,
 the direction expected, the horizon it should live at, the regime predicted to gate it, and the
 **falsification criterion** — the single number that would make us reject it. A hypothesis with
 no kill criterion is not a hypothesis.
@@ -173,12 +173,13 @@ no kill criterion is not a hypothesis.
 | H8 | Post-LBMA-fix drift | Fix-printing induces a short directional drift [Neely & Wicker 2001] | `session_lbma_*` fwd ret | + | 15m | any | fwd t ≤ 2 |
 | H9 | Day-of-week (Mon/Thu) | Weekly flow scheduling biases specific days | `dow` | ± | 15m | any | t ≤ 2 across days |
 | H10 | ER regime-switch between H3/H6 | Efficiency ratio tells trend from range | `efficiency_ratio_288` | gate | 15m | n/a | gated ≤ ungated IC |
+| H11 | Prior-day high breakout continuation | A close through yesterday's high anchors continuation [George & Hwang 2010; Gao et al. 2018] | `prior_day_range` (breakout/rejection flags) | + | 60m | any | follow_through_6 ≈ 0.5 / fwd t ≤ 2 |
 
 §12 tests the *regime gates*; §13–§17 score the *features*; §23 returns a verdict per row.
 
 Bracketed sources above are short-form; the full bibliography lives in
-[`../docs/references.md`](../docs/references.md) (session / round-number / intraday-periodicity
-sections), cross-referenced rather than duplicated here.
+[`../docs/references.md`](../docs/references.md) (session / round-number / intraday-periodicity /
+prior-day-breakout sections), cross-referenced rather than duplicated here.
 """),
 
         md("""## §5 Evaluation design

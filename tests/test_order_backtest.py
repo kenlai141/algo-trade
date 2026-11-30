@@ -39,6 +39,15 @@ def test_rejects_conflicting_target_specs():
         order_backtest(bars, e, target_atr=2.0, target_price=200.0)
 
 
+def test_rejects_conflicting_stop_specs():
+    # stop_price and stop_atr are mutually exclusive: silently dropping one would let the
+    # risk geometry differ from what the caller asked for, so it must raise.
+    bars = mk_bars([(100, 101, 99, 100)])
+    e = entries_for(bars, [1], [100.5])
+    with pytest.raises(ValueError, match="exactly one"):
+        order_backtest(bars, e, stop_atr=2.0, stop_price=98.0)
+
+
 def test_rejects_misaligned_entries():
     bars = mk_bars([(100, 101, 99, 100), (100, 101, 99, 100)])
     e = entries_for(bars.iloc[1:], [1], [100.5])   # wrong index (missing first bar)
@@ -60,10 +69,12 @@ def test_stop_and_target_in_same_bar_takes_stop():
 
 
 def test_buy_stop_gap_up_fills_at_open():
-    # bar opens above the trigger level -> filled at open (worse than level)
+    # bar opens above the trigger level -> filled at open (worse than level).
+    # single-bar frame -> bar_from_end==0, so flat_buffer must be 0 or the engine
+    # (correctly) refuses a new entry inside the flat window and books no trade.
     bars = mk_bars([(101, 102, 100.5, 101.5)])   # open 101 > level 100
     e = entries_for(bars, [1], [100.0])
-    res = order_backtest(bars, e, stop_atr=2.0, rr_target=2.0, max_hold_bars=1, flat_buffer=1)
+    res = order_backtest(bars, e, stop_atr=2.0, rr_target=2.0, max_hold_bars=1, flat_buffer=0)
     assert np.isclose(res["trades"].iloc[0]["entry_px"], 101.0)
 
 
@@ -99,9 +110,10 @@ def test_gap_through_stop_fills_at_open_not_stop():
 
 def test_entry_bar_same_bar_stop():
     # entry bar fills at 100 (high>=100) and its low 97 <= stop 98 -> open and close same bar
+    # (single-bar frame -> bar_from_end==0, so flat_buffer=0 to permit the entry at all)
     bars = mk_bars([(100, 100.5, 97, 99)])         # stop=98, low 97 hits it
     e = entries_for(bars, [1], [100.0])
-    res = order_backtest(bars, e, stop_atr=2.0, target_atr=4.0, flat_buffer=1)
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=4.0, flat_buffer=0)
     t = res["trades"].iloc[0]
     assert t["bars_held"] == 1
     assert t["exit_reason"] == "stop"
@@ -111,26 +123,55 @@ def test_entry_bar_same_bar_stop():
 
 # --------------------------------------- Group C: session/time exit contract
 def test_time_exit():
-    # never hits stop 98 or target 108; exits on a session/time rule
+    # max_hold reached while still outside the flat window -> pinned reason "time".
+    # 4 bars (bar_from_end=[3,2,1,0]), flat_buffer=0 so the flat-close rule never fires
+    # first, stop 98 / target 200 never touched -> the ONLY exit is the time rule at i=2.
     bars = mk_bars([(100, 100.5, 99.5, 100),
                     (100, 101, 99, 100),
+                    (100, 101, 99, 100),
                     (100, 101, 99, 100)])
+    e = entries_for(bars, [1, 0, 0, 0], [100.0, np.nan, np.nan, np.nan])
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=100.0, max_hold_bars=2, flat_buffer=0)
+    assert res["trades"].iloc[0]["exit_reason"] == "time"
+
+
+def test_eod_exit():
+    # still open on the last bar of the day (bar_from_end==0) with a generous hold window
+    # -> the day-boundary rule closes it at that bar's close with reason "eod".
+    bars = mk_bars([(100, 100.5, 99.5, 100),
+                    (100, 101, 99, 100),
+                    (100, 101, 99, 100)])   # bar_from_end=[2,1,0]
     e = entries_for(bars, [1, 0, 0], [100.0, np.nan, np.nan])
-    res = order_backtest(bars, e, stop_atr=2.0, target_atr=8.0, max_hold_bars=2, flat_buffer=1)
-    assert res["trades"].iloc[0]["exit_reason"] in ("time", "flat_close", "eod")
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=100.0, max_hold_bars=99, flat_buffer=0)
+    assert res["trades"].iloc[0]["exit_reason"] == "eod"
 
 
 def test_flat_at_close_no_position_crosses_day():
-    # default flat_buffer=6 puts every bar of this short frame in the flat zone, so a live
-    # position is force-closed at the entry bar and never carried to the last bar
+    # a position opened well before the flat window is force-closed the moment the
+    # bar_from_end countdown enters the buffer (reason=flat_close), so nothing is carried
+    # into the next day: the final bar is flat.
+    # 4 bars (bar_from_end=[3,2,1,0]), flat_buffer=2 -> entry allowed at i=0/1, buffer
+    # reached at i=2 -> flat_close there, i=3 stays flat.
     bars = mk_bars([(100, 100.5, 99.5, 100),
                     (100, 101, 99, 100),
+                    (100, 101, 99, 100),
                     (100, 101, 99, 100)])
-    e = entries_for(bars, [1, 0, 0], [100.0, np.nan, np.nan])
+    e = entries_for(bars, [1, 0, 0, 0], [100.0, np.nan, np.nan, np.nan])
     res = order_backtest(bars, e, stop_atr=2.0, target_atr=100.0,
-                         max_hold_bars=99, flat_buffer=6)
-    assert (res["path"]["pos"].iloc[-1] == 0)
+                         max_hold_bars=99, flat_buffer=2)
     assert res["trades"].iloc[0]["exit_reason"] == "flat_close"
+    assert res["path"]["pos"].iloc[-1] == 0   # day ends flat, position never crosses
+
+
+def test_no_entry_inside_flat_buffer():
+    # an order signal fired inside the flat window is skipped, not traded into a phantom
+    # same-bar round trip: with a single bar (bar_from_end==0) and flat_buffer=1 the level
+    # is touched but no trade is ever booked.
+    bars = mk_bars([(100, 102, 98, 100)])   # would fill and stop out same bar if allowed
+    e = entries_for(bars, [1], [100.0])
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=4.0, flat_buffer=1)
+    assert len(res["trades"]) == 0
+    assert (res["path"]["pos"] == 0).all()
 
 
 # -------------------------------------------------------- Group C: short side
@@ -154,6 +195,20 @@ def test_short_target_fills_on_down_move():
     t = res["trades"].iloc[0]
     assert t["side"] == -1.0
     assert t["exit_reason"] == "target"
+
+
+def test_short_gap_through_stop_fills_at_open():
+    # mirror of the long gap-through-stop: short filled at 99.5, stop 101.5; next bar OPENS
+    # above the stop (gaps up through it) -> stop exits at the worse open (103), not 101.5.
+    bars = mk_bars([(100, 100.5, 99.4, 100),   # low 99.4 <= level 99.5 -> short fill at 99.5
+                    (103, 104, 102.5, 103)])    # opens above stop 101.5
+    e = entries_for(bars, [-1, 0], [99.5, np.nan])
+    res = order_backtest(bars, e, allow_short=True, stop_atr=2.0, target_atr=4.0, flat_buffer=1)
+    t = res["trades"].iloc[0]
+    assert t["side"] == -1.0
+    assert t["exit_reason"] == "stop"
+    assert np.isclose(t["exit_px"], 103.0)      # not 101.5: the worse gap open
+    assert t["exit_px"] > 101.5
 
 
 # ------------------------------------ Group B: H11 entry builder causality
@@ -252,7 +307,10 @@ def test_random_entries_lose_about_cost():
     e = entries_for(df, sig, df["close"].to_numpy())
     res = order_backtest(df, e, stop_atr=0.5, target_atr=0.5, flat_buffer=1,
                          cost_per_side=config.COST_PER_SIDE)
-    assert res["trades"]["ret_net"].mean() < 0.002   # no fabricated edge from noise
+    round_turn = 2 * config.COST_PER_SIDE / 100.0   # ~0.004 in log terms at price ~100
+    # net EV must be a LOSS (no fabricated edge) and sit at the round-turn cost, not drift
+    # to a spurious profit or a catastrophic over-estimate of friction.
+    assert -1.5 * round_turn < res["trades"]["ret_net"].mean() < 0.0
 
 
 def test_real_data_smoke(bars):

@@ -47,6 +47,8 @@ def order_backtest(bars, entries, *, stop_atr=None, stop_price=None,
     # ---- geometry resolution (defaults live in config, not the signature) ----
     if stop_price is None and stop_atr is None:
         stop_atr = config.ORDER_STOP_ATR
+    if stop_price is not None and stop_atr is not None:
+        raise ValueError("pass exactly one of stop_atr / stop_price")
     n_tgt = sum(x is not None for x in (target_atr, target_price, rr_target))
     if n_tgt > 1:
         raise ValueError("pass exactly one of target_atr / target_price / rr_target")
@@ -136,6 +138,11 @@ def order_backtest(bars, entries, *, stop_atr=None, stop_price=None,
             continue
         if s < 0 and not allow_short:
             continue
+        # no new entries inside the flat window: config documents FLAT_BUFFER as a
+        # no-new-entries rule, so an order there is skipped, never traded into a phantom
+        # same-bar round trip (which would pollute n_trades / win_rate).
+        if bfe[i] < flat_buffer:
+            continue
         side = 1.0 if s > 0 else -1.0
         level = lvl[i]
         filled = (h[i] >= level) if side > 0 else (l[i] <= level)
@@ -159,8 +166,6 @@ def order_backtest(bars, entries, *, stop_atr=None, stop_price=None,
                 record(pp, i, stop, "stop"); continue
             if l[i] <= target:
                 record(pp, i, target, "target"); continue
-        if bfe[i] < flat_buffer:
-            record(pp, i, c[i], "flat_close"); continue
         open_pos = pp
         pos[i] = side
 

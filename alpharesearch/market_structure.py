@@ -396,7 +396,8 @@ def prior_day_breakout_entries(bars: pd.DataFrame) -> pd.DataFrame:
     """Resting buy-stop entries for the H11 prior-day-high breakout.
 
     Emits signal=+1 at the FIRST bar of each trading day whose high pierces the prior day's
-    high (the same brk_up definition as prior_day_range), with level=prev_high. Causality
+    high (the intrabar analog of prior_day_range's close-based brk_up: a resting buy-stop is
+    triggered by the high, not the close), with level=prev_high. Causality
     rides on prior_day_levels(): prev_high is shifted one day, so a bar never sees its own
     forming day's extreme. One event per day; the order is cancelled at day end.
     """

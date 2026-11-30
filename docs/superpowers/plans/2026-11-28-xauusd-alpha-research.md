@@ -183,7 +183,7 @@ flowchart TD
   T8 --> T9["Task 9 eval: IC / Newey-West / decay / DSR"]
   T9 --> T10["Task 10 backtest + cache builder"]
   T10 --> P1["Part I §1-5 data & structure"]
-  P1 --> P2["Part II §6-9 features"] --> P3["Part III §10-12 regimes"]
+  P1 --> P2["Part II §6-9 features"] --> P3["Part III §10-12 regimes + rolling vol/trend/session charts"]
   P3 --> P4["Part IV §13-17 signals"] --> P5["Part V §18-21 validation"] --> P6["Part VI §22-24 verdict + fill §1"]
 ```
 
@@ -845,6 +845,8 @@ def marginal_filter_value(feats, labels, regimes, signal) -> pd.DataFrame:
 
 **Parallelisation note:** `hmm_regime` per fold and `regime_report` per feature are independent. Run these as concurrent background processes via `multiprocessing` inside the cache-building script, not inside the notebook kernel.
 
+**Report hook (§10):** each of the three rule-based axes is also drawn as a rolling dual-panel chart in report §10 — realised vol with the 30/70/90 `vol_regime` percentile bands shaded, the ADX-gated EMA-slope `trend_regime` over an ADX-vs-threshold panel, and the `session_regime` clock over a zoomed recent window — so the reader sees each regime *through time*, not just its occupancy. The bands are derived from the same labels the conditional tests gate on (see Task 13).
+
 - [ ] **Step 4: Run tests** — PASS.
 
 - [ ] **Step 5: Commit** — `git commit -am "feat: regime taxonomy with HMM, hysteresis, ablation"`
@@ -1141,7 +1143,7 @@ Notebook cells are built programmatically via a small `nbformat` builder script 
 
 ## Task 13 — Notebook: Part III Regimes (sections 10–12)
 
-- **§10** Regime taxonomy — rule-based panels over price; HMM states, mapping rationale, per-state return/vol/range table.
+- **§10** Regime taxonomy — rule-based panels over price; HMM states, mapping rationale, per-state return/vol/range table. Also three rolling dual-panel charts, one per axis (vol with `vol_regime` 30/70/90 bands shaded, trend with the ADX-vs-cut=20 panel, session cycle over a last-15-day zoom), each shaded directly off the `regimes` labels so the picture cannot drift from the axis §12 gates on.
 - **§11** Persistence — transition matrix, expected dwell time, flip counts before/after hysteresis.
 - **§12** Conditional IC heatmaps (regime × feature) and `marginal_filter_value()` — which gates actually help. Regime-as-gate vs regime-as-feature ablation.
 

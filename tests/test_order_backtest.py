@@ -154,3 +154,19 @@ def test_short_target_fills_on_down_move():
     t = res["trades"].iloc[0]
     assert t["side"] == -1.0
     assert t["exit_reason"] == "target"
+
+
+# ------------------------------------ Group B: H11 entry builder causality
+def test_prior_day_breakout_entries_uses_prior_day_high(bars):
+    from alpharesearch.market_structure import prior_day_breakout_entries, prior_day_levels
+    e = prior_day_breakout_entries(bars)
+    lvl = prior_day_levels(bars)
+    assert list(e.columns) == ["signal", "level"]
+    fired = e.index[e["signal"] == 1]
+    assert len(fired) > 0, "no breakout events fired on real data"
+    for t in fired[:50]:
+        # level must equal the PRIOR day's high, never the current day's running max
+        assert np.isclose(e.loc[t, "level"], lvl.loc[t, "prev_high"])
+    # one event per trading day at most
+    days = bars.loc[fired, "trading_day"]
+    assert days.is_unique, "more than one breakout entry on some trading day"

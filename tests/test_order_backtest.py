@@ -170,3 +170,35 @@ def test_prior_day_breakout_entries_uses_prior_day_high(bars):
     # one event per trading day at most
     days = bars.loc[fired, "trading_day"]
     assert days.is_unique, "more than one breakout entry on some trading day"
+
+
+# --------------------------------- Group C: reconciliation, r_multiple, stats
+def test_trades_reconcile_with_path():
+    bars = mk_bars([(100, 100.5, 99.5, 100),
+                    (100, 104, 98, 100),
+                    (101, 101.5, 100.5, 101)])
+    e = entries_for(bars, [1, 0, 0], [100.0, np.nan, np.nan])
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=4.0, flat_buffer=1)
+    assert np.isclose(res["path"]["pnl_net"].sum(), res["trades"]["ret_net"].sum(),
+                      rtol=1e-9, atol=1e-12)
+    assert np.isclose(res["path"]["pnl_gross"].sum(), res["trades"]["ret_gross"].sum(),
+                      rtol=1e-9, atol=1e-12)
+
+
+def test_r_multiple_matches_stop_geometry():
+    # a stop-out should be ~ -1R net of cost
+    bars = mk_bars([(100, 100.5, 99.5, 100),
+                    (100, 101, 98, 100)])          # hits stop 98, risk 2
+    e = entries_for(bars, [1, 0], [100.0, np.nan])
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=4.0, flat_buffer=1)
+    t = res["trades"].iloc[0]
+    assert t["exit_reason"] == "stop"
+    assert -1.3 < t["r_multiple"] < -0.9            # ~ -1R minus a hair of cost
+
+
+def test_stats_present(bars):
+    from alpharesearch.market_structure import prior_day_breakout_entries
+    sub = bars.iloc[:5000]
+    e = prior_day_breakout_entries(sub)
+    res = order_backtest(sub, e)
+    assert set(["n_trades", "net_sharpe", "max_drawdown", "win_rate"]) <= set(res["stats"])

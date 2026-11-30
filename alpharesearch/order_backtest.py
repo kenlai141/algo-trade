@@ -177,5 +177,17 @@ def order_backtest(bars, entries, *, stop_atr=None, stop_price=None,
     path["is_trade"] = (pos != 0).astype(float)
     path["turnover"] = np.abs(np.diff(pos, prepend=0.0))
 
-    return {"trades": pd.DataFrame(trades), "path": path, "_pnl_net": path["pnl_net"],
-            "_trading_day": td}
+    tdf = pd.DataFrame(trades)
+    net = path["pnl_net"]
+    win = float((tdf["ret_net"] > 0).mean()) if len(tdf) else np.nan
+    dd, _, _ = max_drawdown(path["equity_net"])
+    stats = {
+        "n_trades": int(len(tdf)),
+        "win_rate": round(win, 3),
+        "avg_trade_net_bps": round(float(tdf["ret_net"].mean() * 1e4), 2) if len(tdf) else np.nan,
+        "avg_r_multiple": round(float(tdf["r_multiple"].mean()), 3) if len(tdf) else np.nan,
+        "net_sharpe": round(sharpe(net, config.SHARPE_ANNUAL_BARS), 2),
+        "max_drawdown": round(float(dd), 4),
+        "turnover_per_day": round(turnover_per_day(path["pos"], td), 2),
+    }
+    return {"trades": tdf, "path": path, "stats": stats}

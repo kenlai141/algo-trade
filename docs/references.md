@@ -24,9 +24,10 @@ Anchors: hypothesis H4 (`is_at_round_50`, `is_at_round_100`), `round_number_prox
 
 ## Session / intraday-periodicity effects
 
-Anchors: hypotheses H1, H2, H8; plan §0.3 session taxonomy.
+Anchors: hypotheses H1, H2, H8, H12; plan §0.3 session taxonomy; notebook §2.1.
 
 - Andersen, T. G., & Bollerslev, T. (1997). "Intra-day Periodicity and Volatility Persistence in Foreign Exchange Markets." *Journal of International Money and Finance* 16(2), 115–158.
+- Andersen, T. G., Bollerslev, T., Diebold, F. X., & Vega, C. (2007). "Real Price Discovery in Global Financial Markets." *Journal of Monetary Economics* 54(4), 1055–1072. (Which trading session/venue moves price and how intraday information is split across Asia/Europe/US - the price-discovery basis for the H12 Asia↔NY daily-extreme see-saw.)
 - Neely, C. J., & Wicker, B. M. (2001). "The Failure of Central Bank Intervention: Is Market Microstructure the Answer?" *Journal of International Money and Finance* 20(4), 513–536. (FX intraday round-number stops and session asymmetries.)
 - Ito, K., & Hashimoto, Y. (2006). "Intraday Statistics of the USD/YEN at Tokyo, London, and New York Markets." *Journal of Empirical Finance* 13(1), 69–98. (Session-ordered volatility: Asia < Europe < US, motivating the LBMA/NY buckets.)
 

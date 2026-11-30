@@ -1056,8 +1056,8 @@ Notebook cells are built programmatically via a small `nbformat` builder script 
 - **§1 Executive summary** — verdict table written *last* (see Task 16), placeholder cell retained.
 - **§2 Data audit** — coverage, gap histogram, bars/day, session occupancy matrix, price + rolling-vol panel, intraday seasonality of |return| by HKT hour. State the zero-volume finding here and what it forecloses.
 - **§3 Market structure & price action mechanics** — driven by `structure_summary()`: bar anatomy distribution, swing/BOS/CHoCH event counts, NR7 expansion probability, gap-fill rate, round-number reaction statistics at the $50/$100 grid, prior-day high/low breakout-vs-rejection follow-through, opening-range width vs day range. **Every claim is a computed table.**
-- **§4 Hypothesis catalog** — 11 falsifiable hypotheses. Table columns: `ID`, `Statement`, `Economic rationale`, `Feature(s)`, `Direction`, `Expected horizon`, `Regime predicted to matter`, `Falsification criterion`. Locked list:
-  - H1 London-open continuation, H2 NY-close-of-day reversion, H3 NR7 compression → expansion breakout, H4 round-number rejection, H5 gap-fill, H6 deviation-from-VWAP mean reversion (conditional on trendless), H7 trend-following during `vol_high` only, H8 post-fix drift after LBMA, H9 day-of-week (Monday/Thursday) effects, H10 efficiency-ratio-based regime switch between H3/H6, H11 prior-day high breakout continuation (and fade of the prior-day-high rejection).
+- **§4 Hypothesis catalog** — 12 falsifiable hypotheses. Table columns: `ID`, `Statement`, `Economic rationale`, `Feature(s)`, `Direction`, `Expected horizon`, `Regime predicted to matter`, `Falsification criterion`. Locked list:
+  - H1 London-open continuation, H2 NY-close-of-day reversion, H3 NR7 compression → expansion breakout, H4 round-number rejection, H5 gap-fill, H6 deviation-from-VWAP mean reversion (conditional on trendless), H7 trend-following during `vol_high` only, H8 post-fix drift after LBMA, H9 day-of-week (Monday/Thursday) effects, H10 efficiency-ratio-based regime switch between H3/H6, H11 prior-day high breakout continuation (and fade of the prior-day-high rejection), H12 Asia↔NY daily-extreme see-saw (the day's high and low print in opposite sessions; session order carries direction).
 - **§5 Evaluation design** — trading-day definition, entry/exit timing, label truncation, cost model, purge/embargo, the drift-confound warning and how the long/short-neutral benchmark handles it.
 
 **Acceptance:** kernel executes with zero errors; all markdown assertions backed by a visible table or plot.
@@ -1131,6 +1131,6 @@ The full bibliography lives in [`docs/references.md`](../../references.md) so it
 across the plan, the notebook and the code docstrings without duplication. Each entry there is
 anchored to the plan section / hypothesis / symbol it supports — random-walk baseline (§0.1),
 round-number effects (H4), session effects (H1/H2/H8, §0.3), prior-day high/low breakout and
-intraday-momentum effects (H11), Deflated Sharpe Ratio (§0.7/§0.8,
+intraday-momentum effects (H11), daily-extreme session see-saw (H12), Deflated Sharpe Ratio (§0.7/§0.8,
 Task 9, §21), and the named method components (Tasks 4/5/7).
 

@@ -104,6 +104,59 @@ print("peak hour:", int(seas['mean_bps'].idxmax()), "bps:", round(seas['mean_bps
       "| trough hour:", int(seas['mean_bps'].idxmin()),
       "bps:", round(seas['mean_bps'].min(), 2))'''),
 
+        md("""### §2.1 The daily high/low see-saw (H12)
+
+Time-of-day does more than scale volatility - it decides *which session prints the day's
+extreme*. Bucketing each day's high-hour and low-hour into Asia (06-15 HKT), London (16-20)
+and NY (21-05), the two extremes are strongly associated and land in *opposite* sessions far
+more often than the diagonal: one of Asia or NY makes the high, the other makes the low, with
+London rarely holding either. That see-saw is hypothesis **H12**; the directional test (does
+knowing the high already printed in Asia predict the low later, net of cost) lives in §13-§17 -
+this cell is the descriptive evidence that motivated it.
+"""),
+        code('''# Asia<->NY extreme see-saw: which session prints the day high, which prints its low
+_sizes = bars.groupby("trading_day").size()
+_bd = bars[bars["trading_day"].isin(_sizes[_sizes >= 200].index)]
+g = _bd.groupby("trading_day")
+hi_ts = g["high"].idxmax(); lo_ts = g["low"].idxmin()
+hh = pd.DataFrame({"h": hi_ts.dt.hour, "l": lo_ts.dt.hour})
+def _sess(h):
+    if 6 <= h <= 15: return "Asia"
+    if 16 <= h <= 20: return "London"
+    return "NY"
+hh["hs"] = hh["h"].map(_sess); hh["ls"] = hh["l"].map(_sess)
+order = ["Asia", "London", "NY"]
+p_high = hh["hs"].value_counts(normalize=True).reindex(order).fillna(0) * 100
+p_low = hh["ls"].value_counts(normalize=True).reindex(order).fillna(0) * 100
+ct = pd.crosstab(hh["hs"], hh["ls"]).reindex(index=order, columns=order).fillna(0)
+n = int(ct.values.sum())
+_r = ct.sum(axis=1).values[:, None]; _c = ct.sum(axis=0).values[None, :]
+_exp = _r * _c / n
+chi2 = float(((ct.values - _exp) ** 2 / _exp).sum())
+cramv = float(np.sqrt(chi2 / (n * (min(ct.shape) - 1))))
+p_low_first = float((lo_ts < hi_ts).mean())
+
+fig, ax = plt.subplots(1, 2, figsize=(13, 4), gridspec_kw={"width_ratios": [1, 1.4]})
+x = np.arange(3); w = 0.38
+ax[0].bar(x - w/2, p_high, w, color="#b3261e", label="day HIGH here")
+ax[0].bar(x + w/2, p_low, w, color="#0f766e", label="day LOW here")
+ax[0].set_xticks(x); ax[0].set_xticklabels(order); ax[0].set_ylabel("% of days")
+ax[0].set_title("which session prints the daily extreme"); ax[0].legend(fontsize=8)
+ax[1].imshow(ct.values, cmap="Reds", aspect="auto")
+ax[1].set_xticks(x); ax[1].set_xticklabels(order); ax[1].set_yticks(x); ax[1].set_yticklabels(order)
+ax[1].set_xlabel("LOW session"); ax[1].set_ylabel("HIGH session")
+ax[1].set_title("high-session x low-session counts (mass off-diagonal = see-saw)")
+for i in range(3):
+    for j in range(3):
+        ax[1].text(j, i, f"{int(ct.values[i, j])}", ha="center", va="center",
+                   color="white" if ct.values[i, j] > ct.values.max() * 0.5 else "#333")
+plt.tight_layout(); plt.show()
+print(f"modal high hour {int(hh['h'].mode().iloc[0])}:00 HKT, modal low hour {int(hh['l'].mode().iloc[0])}:00 HKT")
+print(f"P(low prints before high) = {p_low_first:.3f}")
+print(f"see-saw: high in NY -> low in Asia {ct.loc['NY','Asia']/ct.loc['NY'].sum():.0%}; "
+      f"high in Asia -> low in NY {ct.loc['Asia','NY']/ct.loc['Asia'].sum():.0%}")
+print(f"Cramer's V (high-session vs low-session) = {cramv:.3f}  (0=independent, 1=perfect)")'''),
+
         md("""## §3 Market structure & price-action mechanics
 
 Every "price action" claim traders make is a *falsifiable empirical statement*. `structure_summary`
@@ -156,7 +209,7 @@ ax.set_xlabel("CLV"); plt.tight_layout(); plt.show()'''),
 
         md("""## §4 Hypothesis catalog
 
-Eleven falsifiable hypotheses, fixed before testing. Each carries the feature(s) that encode it,
+Twelve falsifiable hypotheses, fixed before testing. Each carries the feature(s) that encode it,
 the direction expected, the horizon it should live at, the regime predicted to gate it, and the
 **falsification criterion** — the single number that would make us reject it. A hypothesis with
 no kill criterion is not a hypothesis.
@@ -174,6 +227,7 @@ no kill criterion is not a hypothesis.
 | H9 | Day-of-week (Mon/Thu) | Weekly flow scheduling biases specific days | `dow` | ± | 15m | any | t ≤ 2 across days |
 | H10 | ER regime-switch between H3/H6 | Efficiency ratio tells trend from range | `efficiency_ratio_288` | gate | 15m | n/a | gated ≤ ungated IC |
 | H11 | Prior-day high breakout continuation | A close through yesterday's high anchors continuation [George & Hwang 2010; Gao et al. 2018] | `prior_day_range` (breakout/rejection flags) | + | 60m | any | follow_through_6 ≈ 0.5 / fwd t ≤ 2 |
+| H12 | Asia↔NY extreme see-saw | Daily high/low split across opposite sessions; session order carries direction [Andersen et al. 2007; Ito & Hashimoto 2006] | `hour`, `session`, day-extreme flags | ± | 60m | any | Cramér's V ≈ 0 / no fwd edge |
 
 §12 tests the *regime gates*; §13–§17 score the *features*; §23 returns a verdict per row.
 

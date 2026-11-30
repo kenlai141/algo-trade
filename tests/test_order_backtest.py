@@ -44,3 +44,41 @@ def test_rejects_misaligned_entries():
     e = entries_for(bars.iloc[1:], [1], [100.5])   # wrong index (missing first bar)
     with pytest.raises(ValueError):
         order_backtest(bars, e)
+
+
+# ---------------------------------------------------- Group A: fill resolution
+def test_stop_and_target_in_same_bar_takes_stop():
+    """THE worst-case test: bar spans stop and target -> stop fills first, loss booked."""
+    bars = mk_bars([(100, 100.5, 99.5, 100),     # i=0: high 100.5 >= level -> fill at 100
+                    (100, 104, 98, 100)])         # i=1: spans stop(98) and target(104)
+    e = entries_for(bars, [1, 0], [100.0, np.nan])
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=4.0, flat_buffer=1)
+    t = res["trades"].iloc[0]
+    assert t["exit_reason"] == "stop"
+    assert np.isclose(t["exit_px"], 98.0)
+    assert t["ret_net"] < 0
+
+
+def test_buy_stop_gap_up_fills_at_open():
+    # bar opens above the trigger level -> filled at open (worse than level)
+    bars = mk_bars([(101, 102, 100.5, 101.5)])   # open 101 > level 100
+    e = entries_for(bars, [1], [100.0])
+    res = order_backtest(bars, e, stop_atr=2.0, rr_target=2.0, max_hold_bars=1, flat_buffer=1)
+    assert np.isclose(res["trades"].iloc[0]["entry_px"], 101.0)
+
+
+def test_no_touch_no_fill():
+    bars = mk_bars([(100, 100.4, 99.9, 100.1)])  # high 100.4 < level 100.5
+    e = entries_for(bars, [1], [100.5])
+    res = order_backtest(bars, e)
+    assert len(res["trades"]) == 0
+
+
+def test_target_gap_honored_at_target():
+    bars = mk_bars([(100, 100.5, 99.5, 100),     # fill long at 100
+                    (105, 106, 104.5, 105.5)])    # gaps up through target 104
+    e = entries_for(bars, [1, 0], [100.0, np.nan])
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=4.0, flat_buffer=1)
+    t = res["trades"].iloc[0]
+    assert t["exit_reason"] == "target"
+    assert np.isclose(t["exit_px"], 104.0)        # limit filled at target, not the gap open

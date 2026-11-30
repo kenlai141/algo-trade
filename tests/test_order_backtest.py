@@ -229,3 +229,37 @@ def test_atr_frozen_at_entry():
     # risk was 2.0 (a=1 at entry), stop 98 -> bar2 low 98 stops out at 98, not a 100-ATR stop
     assert np.isclose(t["exit_px"], 98.0)
     assert t["exit_reason"] == "stop"
+
+
+# ------------------------------ Group D: economic sanity + integration smoke
+def test_random_entries_lose_about_cost():
+    """The order-engine analogue of test_ic_rejects_pure_noise: a flat/noisy book must
+    not manufacture a positive edge - net EV should sit at (or below) the round-turn cost."""
+    rng = np.random.default_rng(7)
+    n = 4000
+    idx = pd.date_range("2025-01-06 06:00", periods=n, freq="5min")
+    base = 100 + np.cumsum(rng.standard_normal(n) * 0.01)
+    df = pd.DataFrame(index=idx)
+    df["open"] = base
+    df["close"] = base + rng.standard_normal(n) * 0.001   # ~zero drift between fills
+    df["high"] = np.maximum(df["open"], df["close"]) + 0.01
+    df["low"] = np.minimum(df["open"], df["close"]) - 0.01
+    df["volume"] = 0.0
+    df["trading_day"] = np.repeat(pd.Timestamp("2025-01-06"), n)
+    df["bar_from_end"] = np.arange(n - 1, -1, -1)
+    df["atr"] = 1.0
+    sig = np.zeros(n); sig[::40] = 1.0          # one long entry every ~40 bars
+    e = entries_for(df, sig, df["close"].to_numpy())
+    res = order_backtest(df, e, stop_atr=0.5, target_atr=0.5, flat_buffer=1,
+                         cost_per_side=config.COST_PER_SIDE)
+    assert res["trades"]["ret_net"].mean() < 0.002   # no fabricated edge from noise
+
+
+def test_real_data_smoke(bars):
+    from alpharesearch.market_structure import prior_day_breakout_entries
+    e = prior_day_breakout_entries(bars)
+    res = order_backtest(bars, e)
+    assert "r_multiple" in res["trades"].columns
+    assert len(res["path"]) == len(bars)
+    # No assertion on the SIGN of the result: whether H11 clears cost is the notebook's
+    # question, not this library test's.

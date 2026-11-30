@@ -152,6 +152,72 @@ data_cache/                   # parquet
 
 **Index contract:** every series/frame returned by the package is indexed by the raw `DatetimeIndex` (naive, HKT wall clock) of the source CSV, length == 132,671, unless the function name ends in `_daily`, which is indexed by `trading_day`. Tests assert this.
 
+### 0.11 Analysis at a glance
+
+_A picture of the whole pipeline before the prose. Two coupled tracks: Tasks 1–10 build the_ `_alpharesearch` _library; Tasks 11–16 render it into the notebook report. Everything obeys the_ _Section 0 locks above. Every claim in these charts is a computed table in the Tasks that follow._
+
+**Data → library → report**
+
+```mermaid
+flowchart TD
+  CSV[("XAUUSD_M5_HKT.csv 132,671 bars · 491 days · volume=0")]
+  subgraph S0["Section 0 - locked decisions"]
+    direction LR
+    TD["trading-day -6h NY→NY"]
+    SSN["sessions DST-correct"]
+    COST["cost 0.40 RT ≈ 0.11× 1-bar σ"]
+    LBL["label = log open t+1 → t+1+h"]
+    VAL["purged WF · 6 folds"]
+  end
+  T1["Task 1 config.py"] --> T2["Task 2 data.prepare()"]
+  CSV --> T2
+  S0 -. governs .-> T2
+  T2 --> T3["Task 3 market_structure: swings/BOS/gaps/OR/prior-day/seesaw"]
+  T2 --> T4["Task 4 ~95 features"]
+  T4 --> T5["Task 5 stationarity gate"]
+  T5 --> T6["Task 6 stability + redundancy"]
+  T2 --> T7["Task 7 regime: HMM/trend/vol"]
+  T6 --> T8["Task 8 signals: z → threshold → size"]
+  T7 --> T8
+  T3 -. event tables .-> T8
+  T8 --> T9["Task 9 eval: IC / Newey-West / decay / DSR"]
+  T9 --> T10["Task 10 backtest + cache builder"]
+  T10 --> P1["Part I §1-5 data & structure"]
+  P1 --> P2["Part II §6-9 features"] --> P3["Part III §10-12 regimes"]
+  P3 --> P4["Part IV §13-17 signals"] --> P5["Part V §18-21 validation"] --> P6["Part VI §22-24 verdict + fill §1"]
+```
+
+**The alpha funnel — how a candidate becomes a verdict**
+
+```mermaid
+flowchart TD
+  A["95 engineered features"] --> B{"§7 stationarity ADF + KPSS"}
+  B -->|killed| X["drop unit-root features"]
+  B -->|kept 94| C{"§8 redundancy: Spearman cluster + VIF"}
+  C -->|few independent bets| D{"§9 stability: sign-consist ≥ 0.6 · PSI < 0.25"}
+  D -->|survivors| E["§13-15 signal: z-score → threshold → sizing"]
+  E --> F["§17 purged walk-forward OOS: IC + net Sharpe per fold"]
+  F --> G{"§22 trend-beta residual — more than being long gold?"}
+  G --> H{"§21 DSR + placebo — survives trial count & timing luck?"}
+  H -->|all gates clear| SUP["SUPPORTED"]
+  H -->|any fails| REJ["REJECTED / INCONCLUSIVE"]
+  BASE["random-walk null: lag-1 ρ ≈ +0.004 · sign-flip 0.50"] -. the null every row must beat .-> B
+```
+
+**Hypotheses → where they are tested**
+
+| Hypothesis | mechanic | table / section | scored status |
+|---|---|---|---|
+| H1–H2 | session open/close | §13 IC, §2 seasonality | IC-scored |
+| H3 | NR7 compression → expansion | §3 compression, §13 | feature `squeeze` |
+| H4 | round-number rejection | §3 `levels` | — |
+| H5 | gap-fill | §3 `gaps` | — |
+| H8 | post-LBMA drift | §2/§3 event | calendar |
+| H11 | prior-day-high breakout | §3 `prior_day_range` (level-matched null) | high leg survives, low leg wrong-signed |
+| H12 | Asia↔NY extreme see-saw | §2.1 `session_seesaw` (hour-matched null) | one leg marginal |
+
+_The discipline across H11/H12 is symmetric-null scoring: each directional test adds a_ `BASE` _row so a pattern is real only if it beats the drift at that same sample point, not against zero._
+
 ---
 
 ## Task 1 — Scaffolding and config

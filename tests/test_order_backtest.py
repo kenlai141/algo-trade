@@ -69,12 +69,13 @@ def test_stop_and_target_in_same_bar_takes_stop():
 
 
 def test_buy_stop_gap_up_fills_at_open():
-    # bar opens above the trigger level -> filled at open (worse than level).
-    # single-bar frame -> bar_from_end==0, so flat_buffer must be 0 or the engine
-    # (correctly) refuses a new entry inside the flat window and books no trade.
-    bars = mk_bars([(101, 102, 100.5, 101.5)])   # open 101 > level 100
-    e = entries_for(bars, [1], [100.0])
-    res = order_backtest(bars, e, stop_atr=2.0, rr_target=2.0, max_hold_bars=1, flat_buffer=0)
+    # bar opens above the trigger level -> filled at open (worse than level). The entry bar
+    # is NOT the session's last bar (bar_from_end==1) so the flat-at-close mandate permits
+    # the entry; the position is then flattened on the next (closing) bar.
+    bars = mk_bars([(101, 102, 100.5, 101.5),   # open 101 > level 100 -> fill at 101
+                    (101.5, 102, 101, 101.5)])    # carried to the closing bar -> flat
+    e = entries_for(bars, [1, 0], [100.0, np.nan])
+    res = order_backtest(bars, e, stop_atr=2.0, rr_target=2.0, max_hold_bars=99, flat_buffer=1)
     assert np.isclose(res["trades"].iloc[0]["entry_px"], 101.0)
 
 
@@ -109,11 +110,13 @@ def test_gap_through_stop_fills_at_open_not_stop():
 
 
 def test_entry_bar_same_bar_stop():
-    # entry bar fills at 100 (high>=100) and its low 97 <= stop 98 -> open and close same bar
-    # (single-bar frame -> bar_from_end==0, so flat_buffer=0 to permit the entry at all)
-    bars = mk_bars([(100, 100.5, 97, 99)])         # stop=98, low 97 hits it
-    e = entries_for(bars, [1], [100.0])
-    res = order_backtest(bars, e, stop_atr=2.0, target_atr=4.0, flat_buffer=0)
+    # entry bar fills at 100 (high>=100) and its low 97 <= stop 98 -> open and close same bar.
+    # the entry bar carries bar_from_end==1 so the mandate permits it (a bfe==0 bar is never
+    # entered on), and the same-bar worst-case stop resolution books the loss immediately.
+    bars = mk_bars([(100, 100.5, 97, 99),      # stop=98, low 97 hits it on the entry bar
+                    (99, 99.5, 98.5, 99)])       # position already closed same bar; ignored
+    e = entries_for(bars, [1, 0], [100.0, np.nan])
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=4.0, flat_buffer=1)
     t = res["trades"].iloc[0]
     assert t["bars_held"] == 1
     assert t["exit_reason"] == "stop"
@@ -172,6 +175,30 @@ def test_no_entry_inside_flat_buffer():
     res = order_backtest(bars, e, stop_atr=2.0, target_atr=4.0, flat_buffer=1)
     assert len(res["trades"]) == 0
     assert (res["path"]["pos"] == 0).all()
+
+
+def test_no_entry_on_session_closing_bar():
+    # the flat-at-close mandate holds even with flat_buffer=0: an order that fires on the
+    # session's LAST bar (bar_from_end==0) is refused, so a position can never be opened
+    # there and carried across the day boundary into the next session. Before the guard,
+    # flat_buffer=0 entered on the closing bar and rode the position into day 2.
+    idx = pd.date_range("2025-01-06 06:00", periods=4, freq="5min")
+    df = pd.DataFrame({
+        "open":  [100.0, 100.0, 101.0, 101.0],
+        "high":  [100.5, 100.5, 102.0, 102.0],
+        "low":   [99.5,  99.5,  100.5, 100.5],
+        "close": [100.0, 100.0, 101.0, 101.0],
+        "volume": 0.0,
+        "atr": 1.0,
+    }, index=idx)
+    # two trading days of two bars each; bar_from_end resets to 0 on each session's close
+    df["trading_day"] = [pd.Timestamp("2025-01-06"), pd.Timestamp("2025-01-06"),
+                         pd.Timestamp("2025-01-07"), pd.Timestamp("2025-01-07")]
+    df["bar_from_end"] = [1, 0, 1, 0]
+    e = entries_for(df, [0, 1, 0, 0], [np.nan, 100.0, np.nan, np.nan])  # fires on bfe==0
+    res = order_backtest(df, e, stop_atr=2.0, target_atr=4.0, flat_buffer=0)
+    assert len(res["trades"]) == 0
+    assert (res["path"]["pos"] == 0).all()   # nothing opened -> nothing crosses the day
 
 
 # -------------------------------------------------------- Group C: short side

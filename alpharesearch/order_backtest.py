@@ -119,10 +119,10 @@ def order_backtest(bars, entries, *, stop_atr=None, stop_price=None,
                 elif l[i] <= pp["target"]:
                     exit_px, reason = pp["target"], "target"
             if exit_px is None:
-                held = i - pp["entry_i"]
+                bars_held = i - pp["entry_i"] + 1   # inclusive of the entry bar
                 if bfe[i] < flat_buffer:
                     exit_px, reason = c[i], "flat_close"
-                elif held >= max_hold_bars:
+                elif bars_held >= max_hold_bars:
                     exit_px, reason = c[i], "time"
                 elif bfe[i] == 0:
                     exit_px, reason = c[i], "eod"
@@ -138,10 +138,12 @@ def order_backtest(bars, entries, *, stop_atr=None, stop_price=None,
             continue
         if s < 0 and not allow_short:
             continue
-        # no new entries inside the flat window: config documents FLAT_BUFFER as a
-        # no-new-entries rule, so an order there is skipped, never traded into a phantom
-        # same-bar round trip (which would pollute n_trades / win_rate).
-        if bfe[i] < flat_buffer:
+        # No new entry inside the flat window, and never on the session's closing bar.
+        # config documents FLAT_BUFFER as a no-new-entries rule, so an order there is
+        # skipped rather than traded into a phantom same-bar round trip. The bfe==0 floor
+        # is separate: it holds even when flat_buffer==0, so a fresh order can never open a
+        # position that would be carried past the day boundary (the flat-at-close mandate).
+        if bfe[i] < flat_buffer or bfe[i] == 0:
             continue
         side = 1.0 if s > 0 else -1.0
         level = lvl[i]

@@ -30,6 +30,19 @@ Anchors: hypotheses H1, H2, H8; plan §0.3 session taxonomy.
 - Neely, C. J., & Wicker, B. M. (2001). "The Failure of Central Bank Intervention: Is Market Microstructure the Answer?" *Journal of International Money and Finance* 20(4), 513–536. (FX intraday round-number stops and session asymmetries.)
 - Ito, K., & Hashimoto, Y. (2006). "Intraday Statistics of the USD/YEN at Tokyo, London, and New York Markets." *Journal of Empirical Finance* 13(1), 69–98. (Session-ordered volatility: Asia < Europe < US, motivating the LBMA/NY buckets.)
 
+## Prior-day high/low breakout & intraday-momentum effects
+
+Anchors: hypothesis H11 (`prior_day_range`, `prior_day_levels`), notebook §3.
+
+The mechanic: when price reaches yesterday's extreme, does it break through (continuation) or get
+rejected (reversal)? The closest evidence is *anchoring-to-a-recent-high* and *intraday momentum* -
+both predict continuation, and our own event study (prior-day-high breakout: +6.5 bps fwd-12,
+t = 2.7, 71% follow-through) is the confirmatory test before this is used as a feature rationale.
+
+- George, T. J., & Hwang, C.-L. (2010). "The 52-Week High and Momentum Investing." *Journal of Finance* 65(6), 2189-2216. (A price anchoring near a salient recent high predicts continuation - the intraday analogue of the prior-day-high breakout.)
+- Gao, R., Han, B., Li, B. Z., & Zhou, G. (2018). "Market Intraday Momentum." *Journal of Financial Economics* 129(2), 438-460. (Early-session returns predict late-session returns; the reference-level momentum that motivates treating a break as informative.)
+- Park, C.-H., & Irwin, S. H. (2007). "What Do We Know About the Profitability of Technical Analysis?" *Journal of Economic Surveys* 21(4), 907-935. (Meta-evidence that breakout / break-and-reverse rules are among the more robust technical results - and the honest baseline H11 must beat.)
+
 ## Deflated Sharpe Ratio & overfitting controls
 
 Anchors: plan §0.7 validation protocol, §0.8 overfitting control; Task 9; notebook §21.

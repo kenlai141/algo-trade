@@ -156,6 +156,16 @@ print(f"P(low prints before high) = {p_low_first:.3f}")
 print(f"see-saw: high in NY -> low in Asia {ct.loc['NY','Asia']/ct.loc['NY'].sum():.0%}; "
       f"high in Asia -> low in NY {ct.loc['Asia','NY']/ct.loc['Asia'].sum():.0%}")
 print(f"Cramer's V (high-session vs low-session) = {cramv:.3f}  (0=independent, 1=perfect)")'''),
+        md("""The see-saw is only a hypothesis once it is *directional and causal*. `session_seesaw` samples
+one observation per trading day at that day's **first NY bar** - by then the day's high-so-far and
+low-so-far are known, so conditioning on where they printed uses no future information. If the
+not-yet-printed extreme really appears in the opposite session, a day whose high was made in Asia
+should drift **down** through NY, and a day whose low was made in Asia should rally **up**. The
+BASE row (all first-NY bars, unconditional) is the random-walk null at this hour; `excess_fwd12_bps`
+and `fwd12_t` are the score.
+"""),
+        code('''print("H12 directional forward-return test - scored against the first-NY-bar base rate (the time-of-day null)")
+MS.session_seesaw(bars)'''),
 
         md("""## §3 Market structure & price-action mechanics
 

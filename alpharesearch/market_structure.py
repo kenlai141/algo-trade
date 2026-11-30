@@ -372,6 +372,73 @@ def prior_day_range(bars: pd.DataFrame, horizons=(3, 6, 12)) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _session_bucket(hour: int) -> str:
+    """Coarse HKT session split used by the see-saw test."""
+    if 6 <= hour <= 15:
+        return "Asia"
+    if 16 <= hour <= 20:
+        return "London"
+    return "NY"
+
+
+def session_seesaw(bars: pd.DataFrame, horizons=(3, 6, 12)) -> pd.DataFrame:
+    """Directional forward-return test of the H12 Asia<->NY daily-extreme see-saw.
+
+    Causal, one observation per trading day taken at that day's FIRST NY-session bar: by then we
+    already know where the day's high-so-far and low-so-far printed (no look-ahead - the running
+    extreme only uses bars up to and including that bar). The see-saw predicts the not-yet-printed
+    extreme appears in the opposite session, so:
+
+    - a day whose high-so-far was made in Asia should see the NY leg drift DOWN toward the low
+      (dir -);
+    - a day whose low-so-far was made in Asia should see the NY leg rally UP toward the high
+      (dir +).
+
+    Forward returns use the same log-close convention as the other event studies. The BASE row
+    (first-NY bar, unconditional) is the random-walk null at this time-of-day; `excess_fwd12_bps`
+    is each event's fwd-12 mean over that base, and `fwd12_t` is the honest t on ~one-sample-per-day.
+    """
+    sess = bars["hour"].map(_session_bucket)
+    close = bars["close"]
+    fwd = {h: _fwd(close, h) for h in horizons}
+
+    events = []
+    for _day, idx in bars.groupby("trading_day").groups.items():
+        ny = [t for t in idx if sess.loc[t] == "NY"]
+        if not ny:
+            continue
+        t0 = ny[0]
+        upto = idx[idx <= t0]
+        hi_sess = sess.loc[upto[np.argmax(bars["high"].loc[upto].to_numpy())]]
+        lo_sess = sess.loc[upto[np.argmin(bars["low"].loc[upto].to_numpy())]]
+        events.append((t0, hi_sess, lo_sess))
+    s = pd.DataFrame(events, columns=["ts", "hi_sess", "lo_sess"]).set_index("ts")
+
+    def row(name: str, mask, direction: int) -> dict:
+        idx = s.index[mask]
+        r = {"event": name, "n": int(len(idx)),
+             "dir": "+" if direction > 0 else ("-" if direction < 0 else "0")}
+        for h in horizons:
+            f = fwd[h].reindex(idx).dropna()
+            if len(f) == 0:
+                r[f"fwd{h}_bps"] = r[f"fwd{h}_hit%"] = r[f"fwd{h}_t"] = np.nan
+            else:
+                r[f"fwd{h}_bps"] = round(float(f.mean() * 1e4), 2)
+                r[f"fwd{h}_hit%"] = (round(float((np.sign(f) == direction).mean() * 100), 1)
+                                      if direction else np.nan)
+                r[f"fwd{h}_t"] = (round(float(f.mean() / (f.std() / np.sqrt(len(f)))), 2)
+                                   if len(f) > 20 and f.std() > 0 else np.nan)
+        return r
+
+    base = row("BASE first-NY-bar (random-walk null)", np.ones(len(s), dtype=bool), 0)
+    down = row("High-so-far in Asia -> NY fade", (s["hi_sess"] == "Asia").to_numpy(), -1)
+    up = row("Low-so-far in Asia -> NY rally", (s["lo_sess"] == "Asia").to_numpy(), +1)
+
+    out = pd.DataFrame([base, down, up])
+    out["excess_fwd12_bps"] = out["fwd12_bps"] - base["fwd12_bps"]
+    return out
+
+
 def daily_gaps(df: pd.DataFrame) -> pd.DataFrame:
     """Gap between today's first open and the prior day's last close."""
     g = df.groupby("trading_day").agg(open=("open", "first"),
@@ -547,4 +614,5 @@ def structure_summary(df: pd.DataFrame, horizons=(3, 6, 12)) -> dict[str, pd.Dat
 
     return {"events": events, "compression": comp_tbl, "gaps": gap_tbl,
             "opening_range": or_tbl, "break_retest": retest_tbl,
-            "prior_day_range": prior_day_range(df, horizons), "levels": lv}
+            "prior_day_range": prior_day_range(df, horizons),
+            "seesaw": session_seesaw(df, horizons), "levels": lv}

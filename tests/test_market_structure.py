@@ -190,7 +190,7 @@ def test_nr_k_means_narrowest_of_window(small):
 def test_structure_summary_returns_all_tables(small):
     out = ms.structure_summary(small)
     assert set(out) == {"events", "compression", "gaps", "opening_range",
-                        "break_retest", "prior_day_range", "levels"}
+                        "break_retest", "prior_day_range", "seesaw", "levels"}
     assert (out["events"]["n"] >= 0).all()
     assert "ALL BARS (base rate)" in out["events"]["event"].values
 
@@ -221,6 +221,22 @@ def test_prior_day_range_at_most_one_event_per_day(small):
     ndays = small["trading_day"].nunique()
     for name in ["Breakout above prior-day high", "Breakdown below prior-day low"]:
         assert t.loc[name, "n"] <= ndays, f"{name} fired more than once per day"
+
+
+def test_session_seesaw_table(small):
+    t = ms.session_seesaw(small)
+    assert len(t) == 3
+    assert set(t["event"]) == {"BASE first-NY-bar (random-walk null)",
+                               "High-so-far in Asia -> NY fade",
+                               "Low-so-far in Asia -> NY rally"}
+    # one observation per day: no event can exceed the number of days with an NY bar
+    ndays = small["trading_day"].nunique()
+    assert (t["n"] <= ndays).all()
+    base = t.set_index("event").loc["BASE first-NY-bar (random-walk null)", "fwd12_bps"]
+    # excess is defined relative to the base row, so the base's own excess is 0
+    assert abs(t.set_index("event").loc["BASE first-NY-bar (random-walk null)",
+                                         "excess_fwd12_bps"]) < 1e-9
+    assert base == base  # base fwd12 is a real number when the sample has NY bars
 
 
 def test_event_counts_are_not_all_zero(small):

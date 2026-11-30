@@ -37,8 +37,12 @@ Anchors: hypothesis H11 (`prior_day_range`, `prior_day_levels`), notebook §3.
 
 The mechanic: when price reaches yesterday's extreme, does it break through (continuation) or get
 rejected (reversal)? The closest evidence is *anchoring-to-a-recent-high* and *intraday momentum* -
-both predict continuation, and our own event study (prior-day-high breakout: +6.5 bps fwd-12,
-t = 2.7, 71% follow-through) is the confirmatory test before this is used as a feature rationale.
+both predict continuation. Scored against a **level-matched random-walk null** (the day's first touch
+of yesterday's high-or-low, which itself drifts +2.97 bps), H11 is only *half* supported and strictly
+asymmetric: the **prior-day-HIGH breakout survives** net of that drift (excess +3.41 bps fwd-12,
+t = 2.85, 71% follow-through), but the prior-day-LOW breakdown is **wrong-signed** once the at-level
+drift is removed (its raw +4.5 bps is just the base, not continuation), and both rejections are ~noise
+(follow-through ≈ 0.5). Only the high-side continuation is used as a feature rationale.
 
 - George, T. J., & Hwang, C.-L. (2010). "The 52-Week High and Momentum Investing." *Journal of Finance* 65(6), 2189-2216. (A price anchoring near a salient recent high predicts continuation - the intraday analogue of the prior-day-high breakout.)
 - Gao, R., Han, B., Li, B. Z., & Zhou, G. (2018). "Market Intraday Momentum." *Journal of Financial Economics* 129(2), 438-460. (Early-session returns predict late-session returns; the reference-level momentum that motivates treating a break as informative.)

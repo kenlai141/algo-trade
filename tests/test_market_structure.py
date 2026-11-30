@@ -209,17 +209,22 @@ def test_prior_day_levels_is_previous_day(small):
 
 def test_prior_day_range_event_table(small):
     t = ms.prior_day_range(small)
-    assert len(t) == 4
-    assert set(t["event"]) == {"Breakout above prior-day high", "Rejection at prior-day high",
+    assert len(t) == 5
+    assert set(t["event"]) == {"BASE at prior-day level (random-walk null)",
+                               "Breakout above prior-day high", "Rejection at prior-day high",
                                "Breakdown below prior-day low", "Rejection at prior-day low"}
     assert (t["n"] >= 0).all()
     assert t["follow_through_6"].dropna().between(0, 1).all()
+    # the base row is the random-walk null, so its own excess over the null is exactly 0
+    assert abs(t.set_index("event").loc["BASE at prior-day level (random-walk null)",
+                                         "excess_fwd12_bps"]) < 1e-9
 
 
 def test_prior_day_range_at_most_one_event_per_day(small):
     t = ms.prior_day_range(small).set_index("event")
     ndays = small["trading_day"].nunique()
-    for name in ["Breakout above prior-day high", "Breakdown below prior-day low"]:
+    for name in ["BASE at prior-day level (random-walk null)",
+                 "Breakout above prior-day high", "Breakdown below prior-day low"]:
         assert t.loc[name, "n"] <= ndays, f"{name} fired more than once per day"
 
 

@@ -51,7 +51,8 @@ _checks = {
     "summary returns 8 tables": set(MS.structure_summary(bars.iloc[:5000])) == {"events","compression","gaps","opening_range","break_retest","prior_day_range","seesaw","levels"},
     "seesaw returns 3 rows": len(MS.session_seesaw(bars)) == 3,
     "prior-day level = prev day max": bool(np.isclose(_prev_hi, _got_hi)),
-    "prior-day range = 4 events": len(_pdr) == 4,
+    "prior-day range = 4 events + null": len(_pdr) == 5,
+    "prior-day null excess = 0": abs(float(_pdr.set_index("event").loc["BASE at prior-day level (random-walk null)", "excess_fwd12_bps"])) < 1e-9,
     "prior-day follow-through in [0,1]": bool(_pdr["follow_through_6"].dropna().between(0, 1).all()),
 }
 _chk = pd.DataFrame({"check": list(_checks), "passed": list(_checks.values())})

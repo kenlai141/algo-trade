@@ -201,8 +201,10 @@ ss["opening_range"]'''),
         code('''print("BREAK & RETEST mechanics - after a BOS-up, does price revisit the broken level, and does it hold?")
 ss["break_retest"]'''),
         code('''print("PRIOR-DAY RANGE - when price reaches yesterday's high/low, does it BREAK THROUGH (continuation) "
-      "or get REJECTED (reversal)? follow_through_6 = share the reaction stuck 6 bars later "
-      "(breakout: still beyond the level; rejection: still had not broken through)")
+      "or get REJECTED (reversal)? The BASE row is the day's first touch of yesterday's level (the "
+      "random-walk null); excess_fwd12_bps = each event's fwd-12 over that null. follow_through_6 = "
+      "share the reaction stuck 6 bars later (breakout: still beyond the level; rejection: still not "
+      "broken through)")
 ss["prior_day_range"]'''),
         code('''print("DAILY GAPS by size bucket - the gap-fill claim, tested not asserted")
 ss["gaps"]'''),

@@ -331,6 +331,11 @@ def prior_day_range(bars: pd.DataFrame, horizons=(3, 6, 12)) -> pd.DataFrame:
     A rejection whose follow-through is high (keeps failing to break) and a breakout whose
     follow-through is high (keeps holding beyond) is what makes the level tradable; ~0.5 on both
     means yesterday's high/low is noise.
+
+    Scored against a random-walk baseline: the `BASE at prior-day level` row is the day's FIRST bar
+    that touches either extreme (break *or* reject, no direction imposed), and `excess_fwd12_bps` is
+    each event's fwd-12 mean over that level-matched null. Discounting the null strips any drift
+    that is simply "being at yesterday's level"; an event is only an edge if its excess clears cost.
     """
     lvl = prior_day_levels(bars)
     ph, pl = lvl["prev_high"], lvl["prev_low"]
@@ -348,28 +353,43 @@ def prior_day_range(bars: pd.DataFrame, horizons=(3, 6, 12)) -> pd.DataFrame:
     fwd = {h: _fwd(close, h) for h in horizons}
     close_6, high_6, low_6 = close.shift(-6), bars["high"].shift(-6), bars["low"].shift(-6)
 
-    specs = [
-        ("Breakout above prior-day high", first_per_day(brk_up), +1, close_6 > ph),
-        ("Rejection at prior-day high", first_per_day(rej_hi), -1, high_6 < ph),
-        ("Breakdown below prior-day low", first_per_day(brk_dn), -1, close_6 < pl),
-        ("Rejection at prior-day low", first_per_day(rej_lo), +1, low_6 > pl),
-    ]
-    rows = []
-    for name, m, direction, stick in specs:
-        row = {"event": name, "n": int(m.sum()), "dir": "+" if direction > 0 else "-"}
+    # the random-walk null for this mechanic: the day's FIRST bar touching either prior-day extreme
+    # (break or reject, high or low), scored with no direction imposed.
+    touch_level = (((bars["high"] >= ph) & ph.notna()) |
+                   ((bars["low"] <= pl) & pl.notna()))
+    base_mask = first_per_day(touch_level)
+
+    def mk_row(name, m, direction, stick=None):
+        r = {"event": name, "n": int(m.sum()),
+             "dir": "+" if direction > 0 else ("-" if direction < 0 else "0")}
         for h in horizons:
             f = fwd[h][m].dropna()
             if len(f) == 0:
-                row[f"fwd{h}_bps"] = row[f"fwd{h}_hit%"] = row[f"fwd{h}_t"] = np.nan
+                r[f"fwd{h}_bps"] = r[f"fwd{h}_hit%"] = r[f"fwd{h}_t"] = np.nan
             else:
-                row[f"fwd{h}_bps"] = round(float(f.mean() * 1e4), 2)
-                row[f"fwd{h}_hit%"] = round(float((np.sign(f) == direction).mean() * 100), 1)
-                row[f"fwd{h}_t"] = (round(float(f.mean() / (f.std() / np.sqrt(len(f)))), 2)
-                                     if len(f) > 30 and f.std() > 0 else np.nan)
-        n = int(m.sum())
-        row["follow_through_6"] = round(float((stick & m).sum() / n), 3) if n else np.nan
-        rows.append(row)
-    return pd.DataFrame(rows)
+                r[f"fwd{h}_bps"] = round(float(f.mean() * 1e4), 2)
+                r[f"fwd{h}_hit%"] = (round(float((np.sign(f) == direction).mean() * 100), 1)
+                                     if direction else round(float((f > 0).mean() * 100), 1))
+                r[f"fwd{h}_t"] = (round(float(f.mean() / (f.std() / np.sqrt(len(f)))), 2)
+                                  if len(f) > 30 and f.std() > 0 else np.nan)
+        if stick is None:
+            r["follow_through_6"] = np.nan
+        else:
+            nn = int(m.sum())
+            r["follow_through_6"] = round(float((stick & m).sum() / nn), 3) if nn else np.nan
+        return r
+
+    rows = [
+        mk_row("BASE at prior-day level (random-walk null)", base_mask, 0),
+        mk_row("Breakout above prior-day high", first_per_day(brk_up), +1, close_6 > ph),
+        mk_row("Rejection at prior-day high", first_per_day(rej_hi), -1, high_6 < ph),
+        mk_row("Breakdown below prior-day low", first_per_day(brk_dn), -1, close_6 < pl),
+        mk_row("Rejection at prior-day low", first_per_day(rej_lo), +1, low_6 > pl),
+    ]
+    out = pd.DataFrame(rows)
+    if "fwd12_bps" in out.columns:
+        out["excess_fwd12_bps"] = out["fwd12_bps"] - out.loc[0, "fwd12_bps"]
+    return out
 
 
 def _session_bucket(hour: int) -> str:

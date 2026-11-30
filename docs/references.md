@@ -40,7 +40,7 @@ rejected (reversal)? The closest evidence is *anchoring-to-a-recent-high* and *i
 both predict continuation. Scored against a **level-matched random-walk null** (the day's first touch
 of yesterday's high-or-low, which itself drifts +2.97 bps), H11 is only *half* supported and strictly
 asymmetric: the **prior-day-HIGH breakout survives** net of that drift (excess +3.41 bps fwd-12,
-t = 2.85, 71% follow-through), but the prior-day-LOW breakdown is **wrong-signed** once the at-level
+t = 2.85, 70.5% follow-through), but the prior-day-LOW breakdown is **wrong-signed** once the at-level
 drift is removed (its raw +4.5 bps is just the base, not continuation), and both rejections are ~noise
 (follow-through ≈ 0.5). Only the high-side continuation is used as a feature rationale.
 

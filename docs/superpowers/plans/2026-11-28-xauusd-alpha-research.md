@@ -206,17 +206,22 @@ flowchart TD
 
 **Hypotheses → where they are tested**
 
-| Hypothesis | mechanic | table / section | scored status |
+| Hypothesis | mechanic | table / section | §23 verdict |
 |---|---|---|---|
-| H1–H2 | session open/close | §13 IC, §2 seasonality | IC-scored |
-| H3 | NR7 compression → expansion | §3 compression, §13 | feature `squeeze` |
-| H4 | round-number rejection | §3 `levels` | — |
-| H5 | gap-fill | §3 `gaps` | — |
-| H8 | post-LBMA drift | §2/§3 event | calendar |
-| H11 | prior-day-high breakout | §3 `prior_day_range` (level-matched null) | high leg survives, low leg wrong-signed |
-| H12 | Asia↔NY extreme see-saw | §2.1 `session_seesaw` (hour-matched null) | one leg marginal |
+| H1 London-open continuation | session open/close | §13 IC, §2 (`ema_slope_20`) | inconclusive |
+| H2 NY late-hour reversion | session open/close | §13 IC (`z_close_288`) | inconclusive |
+| H3 NR7 compression → expansion | compression → range | §3, §13 (`squeeze`) | rejected |
+| H4 round-number rejection | anchoring | §3 `levels` (`is_at_round_50`) | rejected |
+| H5 gap-fill | overnight gap | §3 `gaps` (`gap_atr`) | rejected |
+| H6 VWAP reversion (trendless) | mean reversion | §13 (`z_vwap_288`) | no-feature (absent from gated set) |
+| H7 trend-follow in vol_high | trend × vol | §13 (`adx_14_h1`) | rejected |
+| H8 post-LBMA drift | fixing-window drift | §2/§3 event | calendar (not IC-scored) |
+| H9 day-of-week | calendar | §2 seasonality | calendar (not IC-scored) |
+| H10 efficiency-ratio regime switch | trend vs chop | §13 (`efficiency_ratio_288`) | inconclusive |
+| H11 prior-day-high breakout | breakout vs reject | §3 `prior_day_range` (level-matched null) | supported — **high leg only**, low leg wrong-signed |
+| H12 Asia↔NY extreme see-saw | session extremes | §2.1 `session_seesaw` (hour-matched null) | inconclusive — one leg marginal |
 
-_The discipline across H11/H12 is symmetric-null scoring: each directional test adds a_ `BASE` _row so a pattern is real only if it beats the drift at that same sample point, not against zero._
+_The discipline across H11/H12 is symmetric-null scoring: each directional test adds a_ `BASE` _row so a pattern is real only if it beats the drift at that same sample point, not against zero. These are_ _**per-hypothesis** verdicts (does the effect beat its matched null)_ _— **not** the strategy go/no-go: §23 can show H11 supported while the cost-aware walk-forward (§17/§21/§22) is still NO-GO._
 
 ---
 

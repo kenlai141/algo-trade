@@ -102,6 +102,7 @@ rows.append({"hypothesis": "H11 prior-day-high breakout", "feature": "prior_day_
              "verdict": v11, "excess_fwd12_bps": round(ex11, 2), "fwd12_t": round(t11, 2),
              "follow_through_6": round(f11, 3)})
 ss12 = MS.session_seesaw(bars)
+base12 = float(ss12.iloc[0]["fwd12_bps"])   # first-NY-bar random-walk base drift (§2.1)
 vA, exA, tA, _ = _ev_verdict(ss12, 1)             # Asia-high -> NY fade
 vB, exB, tB, _ = _ev_verdict(ss12, 2)             # Asia-low -> NY rally
 v12 = "supported" if "supported" in (vA, vB) else ("rejected" if "rejected" in (vA, vB) else "inconclusive")
@@ -116,10 +117,10 @@ verdicts'''),
 n_sup = int((verdicts["verdict"] == "supported").sum())
 n_rej = int((verdicts["verdict"] == "rejected").sum())
 print(f"\\nH11 prior-day-high breakout: excess {ex11:+.2f} bps fwd-12, t={t11:.2f}, "
-      f"follow-through {f11:.0%} -> {v11}. The low-side breakdown leg is wrong-signed once the "
+      f"follow-through {f11*100:.1f}% -> {v11}. The low-side breakdown leg is wrong-signed once the "
       f"level-matched null is netted (§3).")
-print(f"H12 Asia/NY see-saw: fade leg excess {exA:+.2f} bps t={tA:.2f}; rally leg {exB:+.2f} bps "
-      f"t={tB:.2f} (both |t|<2, so mostly noise + the +1.90 bps first-NY-bar base drift) -> {v12}.")
+print(f"H12 Asia/NY see-saw: fade leg excess {exA:+.2f} bps t={tA:.2f}; rally leg excess {exB:+.2f} bps "
+      f"t={tB:.2f} (both |t|<2, net of the {base12:+.2f} bps first-NY-bar base drift) -> {v12}.")
 print(f"\\nOf {len(verdicts)} scored hypotheses: {n_sup} supported, {n_rej} rejected, "
       f"{int(verdicts['verdict'].value_counts().get('inconclusive', 0))} inconclusive, "
       f"{int(verdicts['verdict'].value_counts().get('no-feature', 0))} no-feature.")'''),

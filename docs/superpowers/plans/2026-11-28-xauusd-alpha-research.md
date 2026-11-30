@@ -113,6 +113,8 @@ SHARPE_ANNUAL_BARS = 276 * 252   # bars per year for 5-min scaling
 
 Deflated Sharpe Ratio requires the number of independent trials actually run. `config.TRIALS` is **incremented by the notebook every time a new configuration is scored**, and DSR is computed from that counter. The reported trial count must be honest — it is the number of (feature × transform × horizon × threshold × regime) variants evaluated, typically several hundred.
 
+Concrete accounting on the current cache (annotated inline at the increments in `scripts/nb_build_part4.py` / `nb_build_part5.py`; live-verified by an instrumented run): the §13 IC sweep seeds the counter with 94 features × 5 horizons = **470**, then §14 threshold selection +1, §15 cap sensitivity +3, §16 multivariate +21 (3 schemes × 6 folds counted per fold, +3 outside the loop), §20 robustness +7 (cost stress ×3, threshold sweep ×4) → **470 + 1 + 3 + 21 + 7 = 499**, the number §21 prints. §16's per-fold counting deliberately over-counts (folds of one config are not independent trials); inflating `n_trials` only makes the DSR penalty harsher, never lighter.
+
 ### 0.9 Regime taxonomy
 
 | Axis        | Method                                                          | Labels                                                                     |

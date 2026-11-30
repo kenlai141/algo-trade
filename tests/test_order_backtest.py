@@ -131,3 +131,26 @@ def test_flat_at_close_no_position_crosses_day():
                          max_hold_bars=99, flat_buffer=6)
     assert (res["path"]["pos"].iloc[-1] == 0)
     assert res["trades"].iloc[0]["exit_reason"] == "flat_close"
+
+
+# -------------------------------------------------------- Group C: short side
+def test_short_only_when_allowed():
+    bars = mk_bars([(100, 100.5, 99.5, 100),
+                    (100, 101, 99, 100)])
+    e = entries_for(bars, [-1, 0], [99.5, np.nan])   # sell-stop at 99.5
+    res_off = order_backtest(bars, e, allow_short=False)
+    assert len(res_off["trades"]) == 0
+    res_on = order_backtest(bars, e, allow_short=True, stop_atr=2.0, target_atr=4.0,
+                            flat_buffer=1)
+    assert res_on["trades"].iloc[0]["side"] == -1.0
+
+
+def test_short_target_fills_on_down_move():
+    bars = mk_bars([(100, 100.5, 99.4, 100),     # low 99.4 <= level 99.5 -> short fill
+                    (96, 96.5, 95.5, 96)])         # breaks below target 95.5
+    e = entries_for(bars, [-1, 0], [99.5, np.nan])
+    res = order_backtest(bars, e, allow_short=True, stop_atr=2.0, target_atr=4.0,
+                         flat_buffer=1)  # target 95.5
+    t = res["trades"].iloc[0]
+    assert t["side"] == -1.0
+    assert t["exit_reason"] == "target"

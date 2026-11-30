@@ -80,6 +80,52 @@ print(f"bands = 30/70/90 rolling percentiles of 1-day RV (win={win} bars): media
       f"lo={lo.median():.0f}% hi={hi.median():.0f}% ex={ex.median():.0f}%; y-cap {cap:.0f}% "
       f"clips the Feb-2026 spike. Current 20-day mean RV: {rv_s.iloc[-1]:.0f}%.")
 plt.tight_layout(); plt.show()'''),
+        code('''# trend_regime through time: shade the ADX-gated EMA-slope state directly off regimes["trend"],
+# then show the two things that define it - the EMA20-EMA50 sign (direction) and ADX(14) (strength).
+TREND_COLORS = {"trend_up": "#2e7d32", "trend_down": "#b3261e", "trendless": "#9e9e9e"}
+y0, y1 = bars["close"].min(), bars["close"].max()
+fig, ax = plt.subplots(2, 1, figsize=(13, 6.5), sharex=True, gridspec_kw={"height_ratios": [1.3, 1]})
+for s, col in TREND_COLORS.items():
+    m = (regimes["trend"] == s).reindex(bars.index).fillna(False)
+    ax[0].fill_between(bars.index, y0, y1, where=m, color=col, alpha=0.12, step="mid", label=s)
+ax[0].plot(bars.index, bars["close"], lw=0.5, color="#222")
+ax[0].set_yscale("log"); ax[0].set_ylabel("close (USD, log)")
+ax[0].legend(loc="upper left", fontsize=8, ncol=3)
+ax[0].set_title("trend_regime (ADX-gated EMA slope) overlaid on price")
+adx14 = MS.adx(bars, 14)["adx"]
+c = bars["close"]; slope_sign = np.sign(c.ewm(span=20, adjust=False).mean() - c.ewm(span=50, adjust=False).mean())
+ax[1].plot(adx14.index, adx14, lw=0.5, color="#1d4ed8", label="ADX(14)")
+ax[1].axhline(20.0, color="#b3261e", ls="--", lw=1.0, label="ADX cut = 20 (trending above)")
+ax[1].fill_between(adx14.index, 20, adx14, where=(adx14 > 20), color="#1d4ed8", alpha=0.10, label="strong-trend bars")
+ax[1].set_ylabel("ADX(14)"); ax[1].legend(loc="upper left", fontsize=8, ncol=3); ax[1].grid(alpha=0.2)
+occ = regimes["trend"].value_counts(normalize=True)
+print("trend occupancy: " + ", ".join(f"{k} {v:.0%}" for k, v in occ.items()))
+print(f"mean ADX(14) {float(adx14.mean()):.1f} | bars above the 20 cut {float((adx14 > 20).mean()):.0%} "
+      f"| of those, {float((slope_sign > 0)[(adx14 > 20).fillna(False)].mean()):.0%} up-biased.")
+plt.tight_layout(); plt.show()'''),
+        code('''# session_regime cycle: the daily session clock is cyclical, so a full-sample shading is a rainbow;
+# zoom the last 15 trading days to show the Asia->London->NY banding, then report per-session move.
+SESSION_COLORS = dict(zip(config.SESSION_ORDER, plt.cm.tab20.colors))
+tail = bars["trading_day"].drop_duplicates().iloc[-15:]
+win = bars[bars["trading_day"].isin(tail)]
+sreg = regimes["session"].reindex(win.index)
+wy0, wy1 = win["close"].min(), win["close"].max()
+fig, ax = plt.subplots(2, 1, figsize=(13, 6.5), sharex=True, gridspec_kw={"height_ratios": [1.3, 1]})
+for s in config.SESSION_ORDER:
+    m = (sreg == s).values
+    ax[0].fill_between(win.index, wy0, wy1, where=m, color=SESSION_COLORS[s], alpha=0.20, step="mid", label=s)
+ax[0].plot(win.index, win["close"], lw=0.7, color="#000")
+ax[0].set_ylabel("close (USD)"); ax[0].legend(loc="upper left", fontsize=6, ncol=4)
+ax[0].set_title("session regime cycle - last 15 trading days")
+mv = np.log(win["close"]).diff().abs() * 1e4
+ax[1].plot(mv.index, mv.clip(upper=mv.quantile(0.99)), lw=0.5, color="#616161")
+ax[1].set_ylabel("|5-min move| (bps)"); ax[1].grid(alpha=0.2)
+per = (np.log(bars["close"]).diff().abs() * 1e4).groupby(regimes["session"]).mean().reindex(config.SESSION_ORDER)
+print("mean |5-min move| (bps) by session, full sample:")
+print(per.round(2).to_string())
+print("occupancy: " + ", ".join(f"{s} {v:.0%}" for s, v in
+      regimes["session"].value_counts(normalize=True).reindex(config.SESSION_ORDER).items()))
+plt.tight_layout(); plt.show()'''),
 
         md("""## §11 Persistence & whipsaw
 

@@ -16,22 +16,22 @@ These are binding. An implementer must not re-decide them.
 
 ### 0.1 Data facts established by probe (do not re-derive)
 
-| Fact                                | Value                                                                        |
-|-------------------------------------|------------------------------------------------------------------------------|
-| File                                | `XAUUSD_M5_HKT.csv`                                                          |
-| Rows                                | 132,671                                                                      |
-| Columns                             | `datetime, open, high, low, close, volume`                                   |
-| Range                               | 2025-01-02 06:00 → 2026-11-14 04:55                                          |
-| Timestamp timezone                  | HKT / `Asia/Hong_Kong` (UTC+8, no DST)                                       |
-| `volume`                            | **100% zeros** → no volume features permitted                                |
-| Trading days                        | 491                                                                          |
-| Bars per trading day                | min 12, median 276, max 277                                                  |
-| Dominant session shape              | first bar 06:00 (481 days), last bar 04:55 (425 days) / 05:55 (40 days, DST) |
-| Inter-bar gaps                      | 5 min ×132,181; >1 h ×483 (day boundary + holidays)                          |
-| 5-min log-return σ                  | 0.00090                                                                      |
-| Annualised vol                      | 23.8% (√(276×252) scaling)                                                   |
-| Return autocorrelation lag1/2/12/48 | +0.0036 / −0.0069 / −0.0011 / +0.0037                                        |
-| Sign-flip rate                      | 0.5042 (≈ random walk at 1-bar scale)                                        |
+| Fact                                | Value                                                                                        |
+|-------------------------------------|----------------------------------------------------------------------------------------------|
+| File                                | `XAUUSD_M5_HKT.csv`                                                                          |
+| Rows                                | 132,671                                                                                      |
+| Columns                             | `datetime, open, high, low, close, volume`                                                   |
+| Range                               | 2025-01-02 06:00 → 2026-11-14 04:55                                                          |
+| Timestamp timezone                  | HKT / `Asia/Hong_Kong` (UTC+8, no DST)                                                       |
+| `volume`                            | **100% zeros** → no volume features permitted                                                |
+| Trading days                        | 491                                                                                          |
+| Bars per trading day                | min 12, median 276, max 277                                                                  |
+| Dominant session shape              | first bar 06:00 (481 days), last bar 04:55 (425 days) / 05:55 (40 days, DST)                 |
+| Inter-bar gaps                      | 5 min ×132,181; >1 h ×483 (day boundary + holidays)                                          |
+| 5-min log-return σ                  | 0.00090                                                                                      |
+| Annualised vol                      | 23.8% (√(276×252) scaling)                                                                   |
+| Return autocorrelation lag1/2/12/48 | +0.0036 / −0.0069 / −0.0011 / +0.0037                                                        |
+| Sign-flip rate                      | 0.5042 (≈ random walk at 1-bar scale)                                                        |
 | Price min → max                     | 2618.498 → 5587.628 (+113% peak-to-trough, peak 2026-01-29; +48% net endpoint, −30% retrace) |
 
 **Design consequence:** lag-1 autocorrelation of ~0.004 and a 50% sign-flip rate mean raw 5-bar returns are near-efficient (see [`docs/references.md`](../../references.md#random-walk--near-efficiency-baseline), random-walk baseline). Any edge must come from **conditional** structure (regime- or state-dependent), not unconditional linear predictability. The report must lead with this.
@@ -78,7 +78,7 @@ COST_ROUNDTURN = 2 * COST_PER_SIDE                  # 0.40 USD
 COST_STRESS_MULT = 2.0
 ```
 
-At a mid-sample price of ~3500, 0.40 USD ≈ 1.14 bps ≈ **1.24× a 5-min σ**. This single number decides whether 5-minute holding is viable. Every backtest reports gross and net.
+At the sample median price of ~4060, 0.40 USD ≈ 0.99 bps ≈ **0.11× a 5-min σ** (σ ≈ 9 bps) - about a tenth of one bar's standard deviation, and ≈ 0.06× the σ of a trade held the primary 15m (3-bar) horizon. Cost is small against gross bar-to-bar noise but material against the thin expected return a real intraday signal earns, and that is what decides whether 5-minute holding is viable. Every backtest reports gross and net.
 
 ### 0.5 Execution timing (leak-free by construction)
 

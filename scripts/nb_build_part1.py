@@ -24,8 +24,10 @@ Three findings established before a single signal is scored, from §0 of the des
 
 - the 5-minute return series is near a random walk (lag-1 autocorrelation ≈ +0.004, sign-flip
   rate ≈ 0.50), so any edge must be **conditional** on regime or state, not unconditional;
-- the round-turn cost (0.40 USD) is ≈ 1.24× the σ of a single 5-minute log return at mid-
-  sample prices, which means the cost model alone can kill an otherwise real edge;
+- the round-turn cost (0.40 USD ≈ 1.0 bps at the ~4060 sample median) is ≈ **0.11×** the σ of a single
+  5-minute log return (≈ 9.0 bps) - about a tenth of one bar's standard deviation, and ≈ 0.06× the σ of
+  a trade held the primary 15m (3-bar) horizon; small against bar-to-bar noise but material against the
+  thin expected return a real intraday signal earns, so the cost model still bites;
 - gold rose ≈ +113% peak-to-trough (2618 → 5588, peaking Jan-2026) but only ≈ +48% net across the
   sample (a ≈ −30% retrace off that high), so every long-leaning result is reported against a
   trend-beta decomposition (§22) that asks how much of it is just "being long gold".

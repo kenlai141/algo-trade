@@ -121,7 +121,8 @@ print(f"\\nH11 prior-day-high breakout: excess {ex11:+.2f} bps fwd-12, t={t11:.2
 print(f"H12 Asia/NY see-saw: fade leg excess {exA:+.2f} bps t={tA:.2f}; rally leg {exB:+.2f} bps "
       f"t={tB:.2f} (both |t|<2, so mostly noise + the +1.90 bps first-NY-bar base drift) -> {v12}.")
 print(f"\\nOf {len(verdicts)} scored hypotheses: {n_sup} supported, {n_rej} rejected, "
-      f"{len(verdicts) - n_sup - n_rej} inconclusive.")'''),
+      f"{int(verdicts['verdict'].value_counts().get('inconclusive', 0))} inconclusive, "
+      f"{int(verdicts['verdict'].value_counts().get('no-feature', 0))} no-feature.")'''),
         code('''# the go/no-go decision, printed from the actual gates rather than asserted
 oos_net = float(wfr["net_sharpe"].mean())
 cons = float((np.sign(wfr["oos_ic"]) == np.sign(wfr["oos_ic"].iloc[0])).mean())
@@ -178,6 +179,11 @@ print(f"- cost drag                           : {m['cost_drag_bps_per_day']} bps
 print(f"- trend-beta residual (alpha) Sharpe  : see §22 table")
 print(f"- Deflated Sharpe on {config.TRIALS} trials : {dsr:.3f}")
 print(f"- placebo beats day-rotation null     : {pl['passes_5pct']}")
-print(f"- hypotheses supported                : {n_sup}/{len(verdicts)} scored (IC + event)")
+_vc = verdicts["verdict"].value_counts()
+_h_sup = int(_vc.get("supported", 0)); _h_rej = int(_vc.get("rejected", 0))
+_h_inc = int(_vc.get("inconclusive", 0)); _h_nofeat = int(_vc.get("no-feature", 0))
+print(f"- hypotheses scored (§23 verdict tbl)  : {len(verdicts)} total | {_h_sup} supported / "
+      f"{_h_rej} rejected / {_h_inc} inconclusive"
+      + (f" / {_h_nofeat} no-feature" if _h_nofeat else ""))
 print(f"\\nVERDICT: {'GO to paper-trading' if go else 'NO-GO - report as a negative result'}")'''),
     ]

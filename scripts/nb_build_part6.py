@@ -81,14 +81,46 @@ for h, f in hyp.items():
         v = "inconclusive"
     rows.append({"hypothesis": h, "feature": f, "oos_ic": round(mean_ic, 4),
                  "sign_consistency": round(cons, 2), "stable": stable, "verdict": v})
+
+# H11/H12 are event-study scored (not per-bar IC): verdict read straight from the matched
+# random-walk null-excess tables (§3 prior_day_range, §2.1 session_seesaw), not asserted.
+def _ev_verdict(t, i):
+    r = t.iloc[i]
+    ex, tt = float(r["excess_fwd12_bps"]), float(r["fwd12_t"])
+    fu = float(r["follow_through_6"]) if "follow_through_6" in t.columns else np.nan
+    gate_fu = (fu > 0.5) if fu == fu else True   # tables without follow-through: gate on excess & t only
+    if ex > 0 and tt > 2 and gate_fu:
+        v = "supported"
+    elif ex < 0 and tt < -2:
+        v = "rejected"
+    else:
+        v = "inconclusive"
+    return v, ex, tt, fu
+pr = MS.prior_day_range(bars)
+v11, ex11, t11, f11 = _ev_verdict(pr, 1)          # row 1 = breakout above prior-day high
+rows.append({"hypothesis": "H11 prior-day-high breakout", "feature": "prior_day_range (event)",
+             "verdict": v11, "excess_fwd12_bps": round(ex11, 2), "fwd12_t": round(t11, 2),
+             "follow_through_6": round(f11, 3)})
+ss12 = MS.session_seesaw(bars)
+vA, exA, tA, _ = _ev_verdict(ss12, 1)             # Asia-high -> NY fade
+vB, exB, tB, _ = _ev_verdict(ss12, 2)             # Asia-low -> NY rally
+v12 = "supported" if "supported" in (vA, vB) else ("rejected" if "rejected" in (vA, vB) else "inconclusive")
+rows.append({"hypothesis": "H12 Asia/NY extreme see-saw", "feature": "session_seesaw (event)",
+             "verdict": v12, "excess_fwd12_bps": round(exA, 2), "fwd12_t": round(tA, 2),
+             "follow_through_6": np.nan})
 verdicts = pd.DataFrame(rows)
 verdicts'''),
-        code('''print("H8 (post-LBMA drift) and H9 (day-of-week) are calendar effects, tested in §2/§3 event "
-      "tables and §10 regime occupancy; carry their verdict from the forward-return-per-session and "
-      "per-day tables rather than a per-bar IC.")
+        code('''print("H8/H9 are calendar effects (verdict from the per-session/per-day tables, not a per-bar "
+      "IC); H11/H12 are event-study scored against a matched random-walk null (§3 prior_day_range, "
+      "§2.1 session_seesaw) and appended above with their null-excess bps, t-stat and follow-through.")
 n_sup = int((verdicts["verdict"] == "supported").sum())
 n_rej = int((verdicts["verdict"] == "rejected").sum())
-print(f"\\nOf {len(verdicts)} IC-testable hypotheses: {n_sup} supported, {n_rej} rejected, "
+print(f"\\nH11 prior-day-high breakout: excess {ex11:+.2f} bps fwd-12, t={t11:.2f}, "
+      f"follow-through {f11:.0%} -> {v11}. The low-side breakdown leg is wrong-signed once the "
+      f"level-matched null is netted (§3).")
+print(f"H12 Asia/NY see-saw: fade leg excess {exA:+.2f} bps t={tA:.2f}; rally leg {exB:+.2f} bps "
+      f"t={tB:.2f} (both |t|<2, so mostly noise + the +1.90 bps first-NY-bar base drift) -> {v12}.")
+print(f"\\nOf {len(verdicts)} scored hypotheses: {n_sup} supported, {n_rej} rejected, "
       f"{len(verdicts) - n_sup - n_rej} inconclusive.")'''),
         code('''# the go/no-go decision, printed from the actual gates rather than asserted
 oos_net = float(wfr["net_sharpe"].mean())
@@ -146,6 +178,6 @@ print(f"- cost drag                           : {m['cost_drag_bps_per_day']} bps
 print(f"- trend-beta residual (alpha) Sharpe  : see §22 table")
 print(f"- Deflated Sharpe on {config.TRIALS} trials : {dsr:.3f}")
 print(f"- placebo beats day-rotation null     : {pl['passes_5pct']}")
-print(f"- hypotheses supported                : {n_sup}/{len(verdicts)} IC-testable")
+print(f"- hypotheses supported                : {n_sup}/{len(verdicts)} scored (IC + event)")
 print(f"\\nVERDICT: {'GO to paper-trading' if go else 'NO-GO - report as a negative result'}")'''),
     ]

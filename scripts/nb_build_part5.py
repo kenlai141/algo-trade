@@ -115,13 +115,14 @@ for mult in [1, 2, 3]:
     print(f"cost x{mult}: net Sharpe {mm['net_sharpe']:>6}  net_sortino {mm['net_sortino']:>6}  "
           f"win_rate {mm['win_rate']}")
     config.TRIALS += 1'''),
-        code('''# threshold sensitivity: net Sharpe as the entry z moves
+        code('''# threshold sensitivity: net Sharpe as the symmetric entry z moves, on the same two-sided
+# machine as the headline book (long one tail, short the other, oriented by the §14 sign)
 rows = []
 for z in [0.5, 1.0, 1.5, 2.0]:
-    b = S.hysteresis_band(sig, enter=z, exit_=0.0)
+    b = S.hysteresis_band_dual(sig, enter_hi=z, exit_hi=0.0, enter_lo=-z, exit_lo=0.0) * sgn
     r = E.backtest(b, CLOSE, config.COST_PER_SIDE, trading_day=TRADING_DAY,
                    bar_from_end=bars["bar_from_end"])
-    rows.append({"enter_z": z, "net_sharpe": E.metrics(r, TRADING_DAY, CLOSE)["net_sharpe"],
+    rows.append({"enter_|z|": z, "net_sharpe": E.metrics(r, TRADING_DAY, CLOSE)["net_sharpe"],
                  "trades": int((b.diff().fillna(0) != 0).sum() // 2)})
     config.TRIALS += 1
 pd.DataFrame(rows)'''),

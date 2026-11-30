@@ -20,7 +20,7 @@ inflated by the overlap; HAC corrects it. This is also the first trial accountin
 """),
         code('''ic_tbl = load("ic")
 # every (feature x horizon) scored is a trial the DSR must pay for
-config.TRIALS += len(ic_tbl)   # running accumulator; §21's DSR reads the final value (499)
+config.TRIALS += len(ic_tbl)   # running accumulator; §21's DSR reads the final value (500)
 prim = ic_tbl[ic_tbl["horizon"] == config.PRIMARY_HORIZON].copy()
 prim = prim.sort_values("ic_t_nw", key=lambda s: s.abs(), ascending=False)
 print(f"scored {len(ic_tbl)} feature-horizon configs (config.TRIALS now = {config.TRIALS})")
@@ -49,40 +49,77 @@ ax.plot(wide.index, wide["ic_mean"].abs(), marker="o", color="#b3261e")
 ax.set_ylabel("|IC|"); ax.set_xlabel("horizon"); ax.set_title(f"[{best}] IC decay by horizon")
 plt.tight_layout(); plt.show()'''),
 
-        md("""## §14 Threshold calibration: trade where EV is positive *net of cost*
+        md("""## §14 Threshold calibration: trade where EV is positive *net of cost*, on both tails
 
-We do not pick a z-cut by eye. `curve_threshold` bins the signal by percentile, computes E[forward
-return | bin] **net of the cost actually charged**, bootstraps a 95% CI by trading-day blocks (so a
-single volatile week cannot fake a positive tail), and returns the *knee*: the most permissive
-threshold whose net conditional EV is positive with a CI that excludes zero. The table is plotted so
-the choice is visible, not asserted.
+We do not pick a z-cut by eye, and we do not assume the trade direction. `score_direction` learns the
+polarity from the rank correlation, then `curve_threshold` is run on **each tail independently** - the
+upper tail traded with that sign, the lower tail against it - because a fade feature's edge lives in
+the opposite tail from a trend feature's, and searching only the upper tail quietly makes every
+negatively-predictive feature untradeable. Each run bins the signal by percentile, computes E[forward
+return | bin] **net of the cost actually charged**, and bootstraps a 95% CI by trading-day blocks (so
+one volatile week cannot fake a positive tail), returning the *knee*: the most permissive cut whose
+net conditional EV clears zero. The two knees are wired through `two_sided_band` (which orders them so
+each exit sits strictly inside its entry) and `hysteresis_band_dual` (one long/short state machine with
+a neutral band between). Both tail sweeps count as trials for the Deflated Sharpe. The curve is plotted
+with both knees so the choice is visible, not asserted.
 """),
         code('''feat_choice = best if best in gated.columns else prim.iloc[0]["feature"]
 sig = S.zscore_causal(gated[feat_choice], config.ZSCORE_WINDOW)
 cost = config.COST_ROUNDTURN / CLOSE
-th, ev = S.curve_threshold(sig, LABEL, cost=cost, day=TRADING_DAY)
-config.TRIALS += 1
-print(f"knee threshold for [{feat_choice}]: z >= {th if th == th else 'NONE (no positive-EV tail)'}")
-print("A NaN threshold is a valid, honest result: the feature has no net-positive tail after cost.")
-ev.tail(12)[["pct_lo", "pct_hi", "n", "ev_gross_bps", "cost_bps", "ev_net_bps",
-             "ci95_lo_bps", "coverage"]]'''),
+# direction is estimated, not assumed: learn the polarity, then search both tails (upper with
+# that sign, lower against it) so a fade feature still trades the tail that actually pays.
+d = S.score_direction(sig, LABEL)
+sgn = d if d != 0 else 1
+th_hi, ev_hi = S.curve_threshold(sig, LABEL, cost=cost, region="upper", sign=sgn, day=TRADING_DAY)
+th_lo, ev_lo = S.curve_threshold(sig, LABEL, cost=cost, region="lower", sign=-sgn, day=TRADING_DAY)
+# two independent tail sweeps = two configurations the DSR must pay for
+config.TRIALS += 2
+print(f"[{feat_choice}] estimated score direction: {d:+d}"
+      + ("" if d != 0 else "  (too weak to sign; book defaults to long-upper/short-lower)"))
+print(f"  upper-tail knee (traded {'long' if sgn > 0 else 'short'}): z >= "
+      f"{th_hi if th_hi == th_hi else 'NONE (no net-positive upper tail)'}")
+print(f"  lower-tail knee (traded {'short' if sgn > 0 else 'long'}): z <= "
+      f"{th_lo if th_lo == th_lo else 'NONE (no net-positive lower tail)'}")
+print("A NONE is a valid, honest result: that tail has no net-positive EV after cost.")
+ev_hi.tail(12)[["pct_lo", "pct_hi", "sig_mid", "n", "ev_gross_bps", "cost_bps", "ev_net_bps",
+                "ci95_lo_bps", "coverage"]]'''),
         code('''fig, ax = plt.subplots(figsize=(9, 4.5))
-pl = ev.dropna(subset=["ev_net_bps"])
-ax.bar(pl["pct_hi"], pl["ev_gross_bps"], width=0.02, color="#cbd5e1", label="gross EV")
-ax.bar(pl["pct_hi"], pl["ev_net_bps"], width=0.02, color="#1d4ed8", alpha=0.7, label="net EV")
-if th == th:
-    ax.axvline(th, color="red", ls="--", label=f"knee z={th:.2f}")
+pl = ev_hi.dropna(subset=["ev_net_bps"])
+ax.plot(pl["sig_mid"], pl["ev_gross_bps"], marker=".", ms=5, lw=0.6, color="#94a3b8", label="gross EV")
+ax.plot(pl["sig_mid"], pl["ev_net_bps"], marker="o", ms=3, lw=1.0, color="#1d4ed8", label="net EV if long")
+ax.plot(pl["sig_mid"], -pl["ev_gross_bps"] - pl["cost_bps"], marker="o", ms=3, lw=1.0,
+        color="#b3261e", label="net EV if short")
 ax.axhline(0, color="black", lw=1)
-ax.set_xlabel("signal z-score (upper tail)"); ax.set_ylabel("E[forward ret] (bps)")
-ax.set_title(f"[{feat_choice}] net-of-cost EV curve - where does the tail pay?")
-ax.legend(); plt.tight_layout(); plt.show()'''),
-        code('''# hysteresis band: enter above enter, exit below exit_ - cuts whipsaw turnover vs a hard cut
-hard = (sig > (th if th == th else 1.0)).astype(float)
-band = S.hysteresis_band(sig, enter=(th if th == th else 1.0), exit_=0.0)
+if th_hi == th_hi:
+    ax.axvline(th_hi, color="#1d4ed8", ls="--", lw=1,
+               label=f"upper knee z={th_hi:.2f} ({'long' if sgn > 0 else 'short'})")
+if th_lo == th_lo:
+    ax.axvline(th_lo, color="#b3261e", ls="--", lw=1,
+               label=f"lower knee z={th_lo:.2f} ({'short' if sgn > 0 else 'long'})")
+ax.set_xlabel("signal z-score bin (midpoint)"); ax.set_ylabel("E[forward ret] (bps)")
+ax.set_title(f"[{feat_choice}] net-of-cost EV by tail - where does each side pay?")
+ax.legend(fontsize=8); plt.tight_layout(); plt.show()'''),
+        code('''# One long/short state machine from both knees. two_sided_band orders the four thresholds so
+# each exit sits strictly inside its entry; a tail with no knee is disabled at +/-inf, so the
+# machine degrades to long-only / short-only rather than to noise. Orienting by the estimated
+# sign is what lets a fade feature trade its profitable tail instead of being untradeable.
+bth = S.two_sided_band(th_hi, th_lo, ev_hi, bins=1)
+if all(np.isnan(x) for x in bth):
+    # neither tail cleared net-of-cost: keep a symmetric default book so §15-§21 follow one
+    # concrete strategy end-to-end (mirrors the long-only default this section used before).
+    ent_hi, ex_hi, ent_lo, ex_lo = 1.0, 0.0, -1.0, 0.0
+    band_src = "symmetric default (no net-positive knee on either tail)"
+else:
+    ent_hi, ex_hi, ent_lo, ex_lo = bth
+    band_src = "calibrated two-sided band"
+band = S.hysteresis_band_dual(sig, ent_hi, ex_hi, ent_lo, ex_lo) * sgn
 def flips(x): return int((x.diff().fillna(0) != 0).sum())
-print(f"hard threshold flips/day: {flips(hard)/bars['trading_day'].nunique():.1f}   "
-      f"hysteresis band flips/day: {flips(band)/bars['trading_day'].nunique():.1f}")
-print("Fewer flips at similar coverage = lower cost drag; §18 prices the difference.")'''),
+long_share, short_share = float((band > 0).mean()), float((band < 0).mean())
+print(f"band source: {band_src}")
+print(f"book: long in the {'upper' if sgn > 0 else 'lower'} tail, short in the other")
+print(f"position share: long {long_share:.1%} / short {short_share:.1%} / "
+      f"flat {1 - long_share - short_share:.1%}")
+print(f"flips/day: {flips(band) / bars['trading_day'].nunique():.1f}")'''),
 
         md("""## §15 Sizing: volatility targeting
 
@@ -148,7 +185,7 @@ for f in FOLDS:
                  "hgb_ic": round(_oos_ic(h_pred, yte), 4),
                  "icw_ic": round(_oos_ic(comb, yte), 4)})
     # 3 schemes counted once per fold (3 x 6 folds = 18), plus the 3 counted outside the loop
-    # above: the 470 (§13) -> 499 (§21) gap is 1 (§14) + 3 (§15) + 21 (§16) + 7 (§20).
+    # above: the 470 (§13) -> 500 (§21) gap is 2 (§14, one tail sweep each) + 3 (§15) + 21 (§16) + 7 (§20).
     # Deliberate over-count - folds of one config are not independent trials, and inflating
     # n_trials only makes the DSR penalty harsher, never lighter.
     config.TRIALS += 3
@@ -162,10 +199,11 @@ print(f"best univariate (in-sample, {feat_choice}) was {prim.iloc[0]['ic_mean']:
         md("""## §17 Purged walk-forward results
 
 The only Sharpe that counts is out-of-sample on a purged, embargoed, trading-day-aligned split.
-Per fold we report the test IC and the net-of-cost Sharpe of the chosen signal, plus cross-fold sign
-consistency. A result that lives in one fold is a curve fit and is labelled as such.
+Per fold we report the test IC and the net-of-cost Sharpe of the chosen two-sided signal (the §14
+long/short band), plus cross-fold sign consistency. A result that lives in one fold is a curve fit
+and is labelled as such.
 """),
-        code('''# net Sharpe per fold for the calibrated single-feature signal (hysteresis band)
+        code('''# net Sharpe per fold for the calibrated single-feature signal (two-sided hysteresis band)
 rows = []
 for f in FOLDS:
     te = f["test"]

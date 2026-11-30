@@ -82,3 +82,28 @@ def test_target_gap_honored_at_target():
     t = res["trades"].iloc[0]
     assert t["exit_reason"] == "target"
     assert np.isclose(t["exit_px"], 104.0)        # limit filled at target, not the gap open
+
+
+# --------------------------------------------- Group A cont.: adverse-fill realism
+def test_gap_through_stop_fills_at_open_not_stop():
+    # long filled at 100, stop 98; next bar OPENS at 95 (gaps below stop) -> filled at 95
+    bars = mk_bars([(100, 100.5, 99.5, 100),
+                    (95, 96, 94, 95)])
+    e = entries_for(bars, [1, 0], [100.0, np.nan])
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=4.0, flat_buffer=1)
+    t = res["trades"].iloc[0]
+    assert t["exit_reason"] == "stop"
+    assert np.isclose(t["exit_px"], 95.0)         # not 98: the worse gap open
+    assert t["exit_px"] < 98.0
+
+
+def test_entry_bar_same_bar_stop():
+    # entry bar fills at 100 (high>=100) and its low 97 <= stop 98 -> open and close same bar
+    bars = mk_bars([(100, 100.5, 97, 99)])         # stop=98, low 97 hits it
+    e = entries_for(bars, [1], [100.0])
+    res = order_backtest(bars, e, stop_atr=2.0, target_atr=4.0, flat_buffer=1)
+    t = res["trades"].iloc[0]
+    assert t["bars_held"] == 1
+    assert t["exit_reason"] == "stop"
+    assert np.isclose(t["exit_px"], 98.0)
+    assert t["ret_net"] < 0

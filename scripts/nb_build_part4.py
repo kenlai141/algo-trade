@@ -20,7 +20,7 @@ inflated by the overlap; HAC corrects it. This is also the first trial accountin
 """),
         code('''ic_tbl = load("ic")
 # every (feature x horizon) scored is a trial the DSR must pay for
-config.TRIALS += len(ic_tbl)
+config.TRIALS += len(ic_tbl)   # running accumulator; §21's DSR reads the final value (499)
 prim = ic_tbl[ic_tbl["horizon"] == config.PRIMARY_HORIZON].copy()
 prim = prim.sort_values("ic_t_nw", key=lambda s: s.abs(), ascending=False)
 print(f"scored {len(ic_tbl)} feature-horizon configs (config.TRIALS now = {config.TRIALS})")
@@ -147,6 +147,10 @@ for f in FOLDS:
                  "ridge_ic": round(_oos_ic(r_pred, yte), 4),
                  "hgb_ic": round(_oos_ic(h_pred, yte), 4),
                  "icw_ic": round(_oos_ic(comb, yte), 4)})
+    # 3 schemes counted once per fold (3 x 6 folds = 18), plus the 3 counted outside the loop
+    # above: the 470 (§13) -> 499 (§21) gap is 1 (§14) + 3 (§15) + 21 (§16) + 7 (§20).
+    # Deliberate over-count - folds of one config are not independent trials, and inflating
+    # n_trials only makes the DSR penalty harsher, never lighter.
     config.TRIALS += 3
 wf = pd.DataFrame(rows)
 print(wf.to_string(index=False))

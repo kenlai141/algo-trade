@@ -34,7 +34,7 @@ These are binding. An implementer must not re-decide them.
 | Sign-flip rate                      | 0.5097 (≈ random walk at 1-bar scale)                                        |
 | Price min → max                     | 2618.498 → 5587.628 (≈ +113% sample drift)                                   |
 
-**Design consequence:** lag-1 autocorrelation of ~0.007 and a 51% sign-flip rate mean raw 5-bar returns are near-efficient. Any edge must come from **conditional** structure (regime- or state-dependent), not unconditional linear predictability. The report must lead with this.
+**Design consequence:** lag-1 autocorrelation of ~0.007 and a 51% sign-flip rate mean raw 5-bar returns are near-efficient (see [`docs/references.md`](../../references.md#random-walk--near-efficiency-baseline), random-walk baseline). Any edge must come from **conditional** structure (regime- or state-dependent), not unconditional linear predictability. The report must lead with this.
 
 ### 0.2 Trading-day convention
 
@@ -144,7 +144,9 @@ tests/
   test_regime.py test_signals.py test_evaluation.py
 notebooks/
   01_alpha_research_xauusd_m5.ipynb
-docs/superpowers/specs/       # design doc
+docs/
+  references.md             # shared bibliography, cross-referenced by plan + notebook
+  superpowers/specs/        # design doc
 data_cache/                   # parquet
 ```
 
@@ -1120,3 +1122,14 @@ Notebook cells are built programmatically via a small `nbformat` builder script 
 6. Long-bias/trend-beta confound explicitly quantified, not glossed.
 7. §19 names the external data required for real crowding measurement.
 8. A placebo test passes.
+
+---
+
+## References
+
+The full bibliography lives in [`docs/references.md`](../../references.md) so it can be shared
+across the plan, the notebook and the code docstrings without duplication. Each entry there is
+anchored to the plan section / hypothesis / symbol it supports — random-walk baseline (§0.1),
+round-number effects (H4), session effects (H1/H2/H8, §0.3), Deflated Sharpe Ratio (§0.7/§0.8,
+Task 9, §21), and the named method components (Tasks 4/5/7).
+

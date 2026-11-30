@@ -143,7 +143,9 @@ print(f"blocks with net Sharpe > 0: {int((sp['net_sharpe'] > 0).sum())}/{len(sp)
 
         md("""## §21 Deflated Sharpe & the placebo control
 
-Two numbers decide credibility. The **Deflated Sharpe Ratio** asks: given `config.TRIALS` distinct
+Two numbers decide credibility. The **Deflated Sharpe Ratio** (Bailey & López de Prado 2014; full
+source in [`../docs/references.md`](../docs/references.md#deflated-sharpe-ratio--overfitting-controls))
+asks: given `config.TRIALS` distinct
 things we scored, is the observed Sharpe still significant after the multiple-testing penalty? The
 **placebo** rotates the signal by whole trading days to build a null with the same autocorrelation,
 then asks whether the real IC beats that null. If the placebo passes, the pipeline is broken — that

@@ -1,7 +1,8 @@
 # Reinforcement Learning Signal Agent — Design Spec
 
 **Date:** 2026-12-01
-**Status:** Approved (design), pending implementation plan
+**Status:** Implemented and evaluated — **negative OOS result** (see
+[walk-forward results](../../rl-walk-forward-results.md): RL loses to the flat baseline in 0/6 folds)
 **Scope:** Add a PPO-based RL agent that learns a per-bar `{short, flat, long}` trading
 policy directly from the existing 90+ causal feature state, replacing the rule-based
 threshold+hysteresis pipeline. The agent operates under a futures-contract P&L model with

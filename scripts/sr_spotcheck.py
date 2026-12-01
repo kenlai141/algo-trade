@@ -416,6 +416,75 @@ def zone_events(bars, zones, horizons=NAMED_HORIZONS, max_search=276 * 5):
     return pd.DataFrame(rows)
 
 
+def _paired_t(a: np.ndarray, b: np.ndarray) -> tuple[float, int]:
+    """Paired t of (a - b) on aligned samples; (nan, 0) if underivable."""
+    d = a - b
+    d = d[np.isfinite(d)]
+    if len(d) < 3 or d.std(ddof=1) == 0:
+        return float("nan"), len(d)
+    return float(d.mean() / (d.std(ddof=1) / np.sqrt(len(d)))), len(d)
+
+
+def zone_control(bars, zones, quiet=False):
+    """The experiment from the spec: does FRESH&INTACT reject more than MITIGATED or BROKEN,
+    when all three are 'price returned to a prior zone'?
+
+    Primary contrast is WITHIN-ZONE (touch #1 vs touch #2+ of the SAME box), so the only thing
+    differing is freshness. A level that holds shows a NEGATIVE follow3, so an edge is a
+    fresh-mitigated difference that is significantly < 0. Pre-registered verdict per kind:
+    fresh mean clears round-turn cost AND paired (fresh - mitigated) t < -2.5 AND fresh mean <
+    broken mean. Returns (events, group_means, paired_table).
+    """
+    ev = zone_events(bars, zones)
+    cost_bps = config.COST_ROUNDTURN / float(bars["close"].mean()) * 1e4
+    trad = ev.dropna(subset=["follow3"]).copy()
+    gm_rows = []
+    for (kind, grp), g in trad.groupby(["kind", "group"], sort=False):
+        v = g["follow3"].to_numpy()
+        if len(v) < 10 or v.std(ddof=1) == 0:
+            continue
+        gm_rows.append({"kind": kind, "group": grp, "n": len(v),
+                        "mean_follow3": round(float(v.mean()), 2),
+                        "t_vs0": round(float(v.mean() / (v.std(ddof=1) / np.sqrt(len(v)))), 2)})
+    gm = pd.DataFrame(gm_rows)
+
+    pr_rows, verdicts = [], {}
+    for kind in ("base", "pivot"):
+        sub = trad[trad["kind"] == kind]
+        f = sub[sub["group"] == "fresh"].groupby("zone_id")["follow3"].mean()
+        m = sub[sub["group"] == "mitigated"].groupby("zone_id")["follow3"].mean()
+        both = pd.concat([f.rename("f"), m.rename("m")], axis=1).dropna()
+        t, npair = _paired_t(both["f"].to_numpy(), both["m"].to_numpy()) if len(both) else (float("nan"), 0)
+        if npair:
+            pr_rows.append({"kind": kind, "contrast": "fresh - mitigated", "n_pairs": npair,
+                            "diff": round(float((both["f"] - both["m"]).mean()), 2),
+                            "t": round(t, 2)})
+        fresh_mean = float(f.mean()) if len(f) else float("nan")
+        broken = sub[sub["group"] == "broken"]["follow3"]
+        broken_mean = float(broken.mean()) if len(broken) else float("nan")
+        edge = (len(f) >= 10 and npair >= 10 and fresh_mean < -cost_bps
+                and np.isfinite(t) and t < -2.5
+                and (not np.isfinite(broken_mean) or fresh_mean < broken_mean))
+        verdicts[kind] = {"fresh_mean": fresh_mean, "broken_mean": broken_mean,
+                          "paired_t": t, "cost_bps": cost_bps, "edge": bool(edge)}
+
+    if not quiet:
+        print(f"round-turn cost = {cost_bps:.1f} bps; follow3 is side-signed -> a HELD zone is "
+              f"NEGATIVE; an edge needs fresh < -cost and paired t < -2.5\n")
+        print("  group means (follow3 bps):")
+        print("  " + (gm.to_string(index=False) if len(gm) else "(no group with n>=10)").replace("\n", "\n  "))
+        print("\n  within-zone paired contrast (touch#1 vs touch#2+ of the SAME box):")
+        print("  " + (pd.DataFrame(pr_rows).to_string(index=False) if pr_rows
+                      else "(no zone had both a fresh and a mitigated touch)").replace("\n", "\n  "))
+        for kind, v in verdicts.items():
+            tag = "SURVIVES the control" if v["edge"] else "FAILS the control (null)"
+            print(f"\n  [{kind}] fresh={v['fresh_mean']:.1f} broken={v['broken_mean']:.1f} "
+                  f"paired_t={v['paired_t']:.2f} cost={v['cost_bps']:.1f} -> {tag}")
+        print("\n  note: 2 kinds x 2 contrasts is ~4 tests; the largest |t| under a true null is "
+              "already ~2.0,\n  which is why the pre-registered bar is |t|>2.5, not |t|>2.")
+    return ev, gm, pd.DataFrame(pr_rows)
+
+
 def named_control(bars, ev):
     """Real vs within-day placebo, paired by day, per level family.
 
@@ -776,9 +845,10 @@ def main() -> None:
     ap.add_argument("--min-pivots", type=int, default=MIN_PIVOTS, help="band strength threshold")
     ap.add_argument("--lookback", type=int, default=LOOKBACK_DAYS,
                     help="days of pivot history for levels")
-    ap.add_argument("--level-set", choices=("named", "pivots", "both"), default="named",
+    ap.add_argument("--level-set", choices=("named", "pivots", "both", "zones"), default="named",
                     help="named = prior-day extremes + round grid, each with a within-day "
-                         "placebo; pivots = the clustered-pivot stream with a cross-day placebo")
+                         "placebo; pivots = the clustered-pivot stream with a cross-day placebo; "
+                         "zones = the fresh/unbroken/newest zone test (see the zone S/R spec)")
     ap.add_argument("--no-placebo", action="store_true", help="skip the sweep and control")
     ap.add_argument("--out", default=str(Path(config.CACHE_DIR) / "sr_spotcheck.png"))
     ap.add_argument("--html", default=str(Path(config.CACHE_DIR) / "sr_spotcheck.html"),
@@ -826,6 +896,13 @@ def main() -> None:
                             args.seed)
             print("  -> if the placebo matches the real row, the extracted levels carry no "
                   "information\n     beyond 'price was at a local extreme'.")
+        if args.level_set == "zones":
+            print(f"\n{'=' * 108}\nZONE S/R: fresh&intact vs mitigated vs broken - "
+                  f"spec docs/superpowers/specs/2026-12-01-zone-support-resistance-design.md\n{'=' * 108}")
+            zones = MS.swing_zones(bars, k=PIVOT_LAG)
+            print(f"  {len(zones)} zones ({(zones['kind']=='base').sum()} base, "
+                  f"{(zones['kind']=='pivot').sum()} pivot)")
+            zone_control(bars, zones)
 
 
 def summarise_named(sc: pd.DataFrame) -> None:

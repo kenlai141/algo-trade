@@ -45,3 +45,19 @@ def test_zone_events_follow_is_side_signed_and_bounded(ss, small):
     from alpharesearch import config
     for r in sub.itertuples():
         assert r.touch_pos + 3 <= day_last[r.touch_pos] - config.FLAT_BUFFER_BARS
+
+
+def test_zone_control_returns_group_means_and_paired_table(ss, small):
+    z = ms.swing_zones(small, k=3)
+    ev, gm, pr = ss.zone_control(small, z, quiet=True)
+    assert set(gm.columns) >= {"kind", "group", "n", "mean_follow3", "t_vs0"}
+    assert (gm["n"] >= 10).all()
+    if len(pr):
+        assert set(pr.columns) >= {"kind", "contrast", "n_pairs", "diff", "t"}
+        assert (pr["contrast"] == "fresh - mitigated").all()
+
+
+def test_zone_control_fresh_group_exists(ss, small):
+    z = ms.swing_zones(small, k=3)
+    ev, gm, pr = ss.zone_control(small, z, quiet=True)
+    assert "fresh" in set(gm["group"]) or (ev["group"] == "fresh").sum() >= 10

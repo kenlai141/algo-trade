@@ -132,8 +132,12 @@ def run_signal_baseline(
     Uses the log-return backtest (parent config cost model). Sharpe is scale-invariant,
     so this number is directly comparable to the RL agent's dollar-based Sharpe.
 
+    Feature selection is train-window-only (highest |IC| on the calibration data, same
+    purged boundary as the RL fold) so the baseline gets a genuine shot at the OOS window
+    instead of defaulting to an arbitrary column that may never trade.
+
     Args:
-        feature_name: which feature to use. Defaults to the first in the frame.
+        feature_name: which feature to use. None = pick best train IC.
     """
     from alpharesearch import signals as S
     from alpharesearch.data import make_labels
@@ -142,28 +146,36 @@ def run_signal_baseline(
     test_mask = bars["trading_day"].isin(test_days)
 
     if not train_mask.any() or not test_mask.any():
-        return {"baseline_sharpe": np.nan}
+        return {"baseline_sharpe": np.nan, "baseline_feature": None}
 
     labels = make_labels(bars)
     lab_col = labels[f"label_{parent_config.PRIMARY_HORIZON}"]
 
-    feat_name = feature_name or features.columns[0]
     calib_end = bars.index[train_mask][-1]
+    if feature_name is None:
+        # features_stationary is already causally z-scored -> standardise=False
+        scan = E.ic_by_column(features.loc[train_mask], lab_col.loc[train_mask],
+                              standardise=False)
+        feature_name = str(scan["feature"].iloc[0]) if len(scan) else features.columns[0]
 
     sig = S.make_signal(
         feats=features,
         label=lab_col,
         price=bars["close"],
-        feature=feat_name,
+        feature=feature_name,
         calib_end=calib_end,
     )
     pos = sig["position"].loc[test_mask]
+    if not (pos != 0).any():
+        # band never triggered OOS: flat strategy, zero Sharpe — a finding, not a bug
+        return {"baseline_sharpe": 0.0, "baseline_feature": feature_name}
     bt = E.backtest(
         position=pos,
         close=bars["close"].loc[test_mask],
         cost_per_side=parent_config.COST_PER_SIDE,
     )
-    return {"baseline_sharpe": E.sharpe(bt["pnl_net"])}
+    return {"baseline_sharpe": E.sharpe(bt["pnl_net"]),
+            "baseline_feature": feature_name}
 
 
 # --------------------------------------------------------------- walk-forward

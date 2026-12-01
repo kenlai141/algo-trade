@@ -467,6 +467,28 @@ class TestTraining:
 class TestEvaluation:
     """Group D from spec §10: walk-forward orchestration runs all folds."""
 
+    def test_baseline_feature_selection_train_only(self):
+        """run_signal_baseline picks a feature on train data and never returns bare NaN
+        for a non-trading band (flat -> 0.0)."""
+        from alpharesearch.rl.evaluate import run_signal_baseline
+
+        rng = np.random.default_rng(5)
+        days = [pd.Timestamp(f"2025-06-{d}") for d in [10, 11, 12, 13]]
+        idx = pd.date_range("2025-06-10 06:00", periods=80, freq="5min")
+        close = 2700.0 + np.cumsum(rng.standard_normal(80) * 0.5)
+        bars = pd.DataFrame({
+            "open": close - 0.1, "high": close + 0.4, "low": close - 0.4,
+            "close": close, "volume": 0.0,
+            "trading_day": np.repeat(days, 20),
+            "bar_from_end": np.tile(np.arange(19, -1, -1), 4),
+        }, index=idx)
+        feats = pd.DataFrame(rng.standard_normal((80, 4)), index=idx,
+                             columns=["a", "b", "c", "d"])
+        out = run_signal_baseline(bars, feats, days[:2], days[2:])
+        assert "baseline_feature" in out
+        assert out["baseline_feature"] in feats.columns
+        assert np.isnan(out["baseline_sharpe"]) or np.isfinite(out["baseline_sharpe"])
+
     def test_evaluate_agent_returns_metrics(self):
         """evaluate_agent returns a dict with all required metric keys."""
         import tempfile

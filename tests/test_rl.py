@@ -251,3 +251,63 @@ class TestStateBuilder:
             assert obs.shape == (90,)
         finally:
             rl_cfg.ADD_POSITION, rl_cfg.ADD_BARS_HELD, rl_cfg.ADD_BARS_LEFT = orig
+
+
+# ============================================================ Task 4: Multi-day cycling
+
+class TestEnvironmentMultiDay:
+    """Task 4: multi-day episode cycling and explicit day selection."""
+
+    def _two_day_bars(self):
+        days = [pd.Timestamp("2025-06-10"), pd.Timestamp("2025-06-11")]
+        idx = pd.date_range("2025-06-10 06:00", periods=10, freq="5min")
+        bars = pd.DataFrame({
+            "open": [100.0] * 10,
+            "high": [101.0] * 10,
+            "low": [99.0] * 10,
+            "close": [100.0, 101.0, 102.0, 103.0, 104.0,
+                     200.0, 201.0, 202.0, 203.0, 204.0],
+            "volume": [0.0] * 10,
+            "trading_day": [days[0]] * 5 + [days[1]] * 5,
+            "bar_from_end": [4, 3, 2, 1, 0, 4, 3, 2, 1, 0],
+        }, index=idx)
+        feats = pd.DataFrame(np.zeros((10, 5)), index=idx, columns=list("abcde"))
+        return bars, feats, days
+
+    def test_multi_day_cycling(self):
+        """After terminal, next reset auto-advances to the next trading day."""
+        from alpharesearch.rl.env import FuturesTradingEnv
+        bars, feats, days = self._two_day_bars()
+        env = FuturesTradingEnv(bars=bars, features=feats, trading_days=days,
+                                min_hold=0, flat_buffer=0)
+        env.reset()
+        assert env.day_idx == 0
+        for _ in range(5):
+            _, _, term, _, _ = env.step(1)
+        assert term
+        env.reset()
+        assert env.day_idx == 1
+        assert env.day_end == 5
+
+    def test_day_idx_option(self):
+        """options={'day_idx': N} selects a specific episode directly."""
+        from alpharesearch.rl.env import FuturesTradingEnv
+        bars, feats, days = self._two_day_bars()
+        env = FuturesTradingEnv(bars=bars, features=feats, trading_days=days,
+                                min_hold=0, flat_buffer=0)
+        _, info = env.reset(options={"day_idx": 1})
+        assert env.day_idx == 1
+        assert info["day"] == days[1]
+        assert env._day_closes[0] == 200.0  # day 1 starts at 200
+
+    def test_wraps_around(self):
+        """After the last day, cycling wraps back to day 0."""
+        from alpharesearch.rl.env import FuturesTradingEnv
+        bars, feats, days = self._two_day_bars()
+        env = FuturesTradingEnv(bars=bars, features=feats, trading_days=days,
+                                min_hold=0, flat_buffer=0)
+        env.reset(options={"day_idx": 1})  # start on last day
+        for _ in range(5):
+            _, _, term, _, _ = env.step(1)
+        env.reset()  # should wrap to day 0
+        assert env.day_idx == 0

@@ -106,7 +106,7 @@ class FuturesTradingEnv(gym.Env):
         super().reset(seed=seed)
         if options and "day_idx" in options:
             self.day_idx = options["day_idx"]
-        elif self.t >= self.day_end:
+        elif self.t > 0 and self.t >= self.day_end:
             # Advance to next day, wrapping around
             self.day_idx = (self.day_idx + 1) % len(self.trading_days)
 

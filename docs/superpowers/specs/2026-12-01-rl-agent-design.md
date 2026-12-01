@@ -22,13 +22,13 @@ session is London AM *and* volatility is contracting").
 Reinforcement learning (RL) can learn non-linear, state-conditional policies. The existing
 infrastructure already provides every ingredient an RL environment needs:
 
-| Ingredient | Source |
-|---|---|
-| Feature state (90+ dims, causal, stationarized) | `features_stationary.parquet` |
-| Price bar sequence (OHLCV, trading_day grouping) | `bars.parquet` |
-| Cost model (spread per side) | `config.COST_PER_SIDE` |
-| Walk-forward validation with purge/embargo | `evaluation.purged_walk_forward()` |
-| Regime labels (optional state augmentation) | `regimes.parquet` |
+| Ingredient                                       | Source                             |
+|--------------------------------------------------|------------------------------------|
+| Feature state (90+ dims, causal, stationarized)  | `features_stationary.parquet`      |
+| Price bar sequence (OHLCV, trading_day grouping) | `bars.parquet`                     |
+| Cost model (spread per side)                     | `config.COST_PER_SIDE`             |
+| Walk-forward validation with purge/embargo       | `evaluation.purged_walk_forward()` |
+| Regime labels (optional state augmentation)      | `regimes.parquet`                  |
 
 The reward is a **futures-contract P&L** (linear in price change × contract size) rather
 than a log return, because the tradable instrument is a fixed-size contract, not a
@@ -249,13 +249,13 @@ def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict]:
 
 ### 5.4 Observation (state vector)
 
-| Block | Dims | Source |
-|---|---|---|
-| Features | 90+ (or subset) | `features_stationary.parquet`, row at bar `t` |
-| Position | 1 | `self.n` ∈ {−1, 0, +1} as float |
-| Bars held | 1 | `self.bars_held / BARS_PER_DAY` (normalized) |
-| Bars left | 1 | `self.bars_left / BARS_PER_DAY` (normalized) |
-| Time of day | 2 | `sin/cos(2π · seconds_of_day / 86400)` from the bar's HKT timestamp |
+| Block       | Dims            | Source                                                              |
+|-------------|-----------------|---------------------------------------------------------------------|
+| Features    | 90+ (or subset) | `features_stationary.parquet`, row at bar `t`                       |
+| Position    | 1               | `self.n` ∈ {−1, 0, +1} as float                                     |
+| Bars held   | 1               | `self.bars_held / BARS_PER_DAY` (normalized)                        |
+| Bars left   | 1               | `self.bars_left / BARS_PER_DAY` (normalized)                        |
+| Time of day | 2               | `sin/cos(2π · seconds_of_day / 86400)` from the bar's HKT timestamp |
 
 Total obs dimensionality: ~96. The cyclic time-of-day pair lets the agent learn
 intraday seasonality (session opens, liquidity pockets) and stays continuous across
@@ -414,28 +414,28 @@ During training, every `N_STEPS * 5` updates:
 
 ### 7.4 Regularization
 
-| Technique | Setting | Rationale |
-|---|---|---|
-| Gradient clipping | `max_grad_norm=0.5` | Prevent reward-scale spikes from destabilizing |
-| Entropy bonus | `0.01` | Encourages exploration early, not enough to cause churn |
-| Policy network | [128, 64] | Small net = limited memorization capacity |
-| Weight init | PyTorch default (Kaiming uniform) | Standard, no exotic init |
-| Training data | Per-fold (no look-ahead) | Walk-forward is the primary regularizer |
+| Technique         | Setting                           | Rationale                                               |
+|-------------------|-----------------------------------|---------------------------------------------------------|
+| Gradient clipping | `max_grad_norm=0.5`               | Prevent reward-scale spikes from destabilizing          |
+| Entropy bonus     | `0.01`                            | Encourages exploration early, not enough to cause churn |
+| Policy network    | [128, 64]                         | Small net = limited memorization capacity               |
+| Weight init       | PyTorch default (Kaiming uniform) | Standard, no exotic init                                |
+| Training data     | Per-fold (no look-ahead)          | Walk-forward is the primary regularizer                 |
 
 ## 8. Evaluation Metrics
 
 Reported per OOS fold and aggregated across folds:
 
-| Metric | Definition |
-|---|---|
-| **Net Sharpe** | `mean(reward) / std(reward) × sqrt(BARS_PER_YEAR)` |
-| **Max drawdown** | Peak-to-trough of cumulative equity (starts at 0) |
-| **Total trades** | Count of position changes (including to/from flat) |
-| **Avg hold bars** | Mean bars per non-flat position |
-| **Win rate** | % of trades with `ret_net > 0` |
-| **PnL distribution** | Skew, kurtosis of per-trade P&L (USD) |
-| **Baseline comparison** | Same metrics from `signals.make_signal()` + `backtest()` |
-| **Deflated Sharpe** | Against total RL + rule-based trial count (`config.TRIALS`) |
+| Metric                  | Definition                                                  |
+|-------------------------|-------------------------------------------------------------|
+| **Net Sharpe**          | `mean(reward) / std(reward) × sqrt(BARS_PER_YEAR)`          |
+| **Max drawdown**        | Peak-to-trough of cumulative equity (starts at 0)           |
+| **Total trades**        | Count of position changes (including to/from flat)          |
+| **Avg hold bars**       | Mean bars per non-flat position                             |
+| **Win rate**            | % of trades with `ret_net > 0`                              |
+| **PnL distribution**    | Skew, kurtosis of per-trade P&L (USD)                       |
+| **Baseline comparison** | Same metrics from `signals.make_signal()` + `backtest()`    |
+| **Deflated Sharpe**     | Against total RL + rule-based trial count (`config.TRIALS`) |
 
 ## 9. Leakage Guards
 
@@ -490,17 +490,17 @@ Reported per OOS fold and aggregated across folds:
 
 ## 11. File Inventory
 
-| File | Action |
-|---|---|
+| File                           | Action                                                  |
+|--------------------------------|---------------------------------------------------------|
 | `alpharesearch/rl/__init__.py` | **Create** — package init, re-export env/train/evaluate |
-| `alpharesearch/rl/config.py` | **Create** — constants above |
-| `alpharesearch/rl/env.py` | **Create** — `FuturesTradingEnv` |
-| `alpharesearch/rl/features.py` | **Create** — `build_state()` |
-| `alpharesearch/rl/train.py` | **Create** — `train_agent()` |
-| `alpharesearch/rl/evaluate.py` | **Create** — `walk_forward_rl()`, metrics |
-| `tests/test_rl.py` | **Create** — all tests above |
-| `alpharesearch/__init__.py` | **Edit** — add `rl` to `__all__` |
-| `requirements.txt` | **Edit** — add gymnasium, stable-baselines3, torch |
+| `alpharesearch/rl/config.py`   | **Create** — constants above                            |
+| `alpharesearch/rl/env.py`      | **Create** — `FuturesTradingEnv`                        |
+| `alpharesearch/rl/features.py` | **Create** — `build_state()`                            |
+| `alpharesearch/rl/train.py`    | **Create** — `train_agent()`                            |
+| `alpharesearch/rl/evaluate.py` | **Create** — `walk_forward_rl()`, metrics               |
+| `tests/test_rl.py`             | **Create** — all tests above                            |
+| `alpharesearch/__init__.py`    | **Edit** — add `rl` to `__all__`                        |
+| `requirements.txt`             | **Edit** — add gymnasium, stable-baselines3, torch      |
 
 ## 12. Out of Scope
 

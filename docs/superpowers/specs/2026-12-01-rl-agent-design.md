@@ -118,6 +118,12 @@ MIN_HOLD_BARS   = 6            # minimum bars before position change is allowed
 FLAT_BUFFER     = parent.FLAT_BUFFER_BARS   # 6 bars before day-end: forced flat
 BARS_PER_DAY    = parent.BARS_PER_DAY       # 276
 
+# ------------------------------------------------------- risk & reward shaping
+REWARD_SCALE_USD    = TICK_VALUE  # fixed contract scale: 1 reward unit = 1 tick ($10)
+TRADE_STOP_ATR      = 2.5         # adverse excursion from entry → forced exit
+ATR_WINDOW          = 14          # Wilder ATR lookback (bars)
+UNREAL_PENALTY_COEF = 0.02        # per-bar penalty on cumulative negative unrealized P&L
+
 # ---------------------------------------------------------------- MDP / discount
 GAMMA           = 0.999        # high discount → agent values full-trade P&L
 GAE_LAMBDA      = 0.95         # advantage estimation smoothing
@@ -225,7 +231,8 @@ def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict]:
     # A change from +1 → -1 counts as 2 sides.
     trade_cost = delta * self.cost_per_side
 
-    reward = gross - trade_cost
+    # Fixed contract scale (NOT a rolling z-score of P&L): 1 reward unit = 1 tick
+    reward = (gross - trade_cost) / REWARD_SCALE_USD - unreal_penalty
     self.equity += reward
 
     # State transition
@@ -261,6 +268,36 @@ frame, already z-scored causal — no further normalization needed for the MLP.
 - Natural: `self.t >= self.day_end` → `terminated = True`
 - Forced flat: during the last `FLAT_BUFFER` bars, `target_n` is overridden to 0. The
   agent's last valid decision is at bar `day_end - FLAT_BUFFER`.
+- Risk exit: a 2.5×ATR adverse excursion stops the trade intra-bar (see §5.6).
+
+### 5.6 Risk exits and reward units (rev. 2026-12-01)
+
+Motivation: the first walk-forward run had `value_loss ≈ 1e5`, `explained_variance ≈ 0`
+and a uniform policy — raw-USD rewards buried the decision signal under price noise.
+Three changes, all configurable:
+
+1. **2.5×ATR per-trade stop.** On entry (decision bar `t`, fill at `close[t+1]`) the env
+   anchors `stop = entry ∓ TRADE_STOP_ATR × ATR[t]` (Wilder ATR(14), causal, computed
+   globally so day slices need no warm-up). Each bar the live stop is tested against the
+   next bar's intrabar path: a long stops if `low[t+1] ≤ stop`, filled at
+   `min(open[t+1], stop)` — gap-through fills at the worse open. A stop exit **overrides
+   min-hold** (it is a risk rule, like the EOD flat), costs one side, and defers the
+   agent's action to the next bar (no same-bar re-entry).
+2. **Fixed reward scale instead of rolling normalization.** Rewards are USD P&L divided
+   by the constant `REWARD_SCALE_USD = TICK_VALUE` ($10 = 1 tick on 1 contract). A
+   constant divisor keeps the MDP Markov (a rolling σ would leak a time-varying, non-
+   state transformation into the value function) and puts typical bar rewards at O(1–10).
+3. **Asymmetric adverse-excursion penalty.** Each bar a trade is live:
+   `penalty = UNREAL_PENALTY_COEF × max(0, −unrealized_units)` where
+   `unrealized = n × (close[t+1] − entry) × CONTRACT_SIZE / REWARD_SCALE_USD` is the
+   **cumulative** unrealized P&L of the current trade. Favourable excursion and flat
+   bars accrue nothing, so the agent is pushed toward trades whose MAE stays small —
+   it dies harder on losers than it lives on winners.
+
+Note: the penalty and stop are deliberate objective changes (risk-shaped preferences),
+not unbiased P&L accounting. `evaluate_agent` still reports gross USD P&L components in
+`info` for post-hoc accounting; Sharpe of the shaped reward is the training-quality
+metric, and the rule-based baseline comparison is unchanged.
 
 ## 6. State Builder
 

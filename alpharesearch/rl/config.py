@@ -27,6 +27,16 @@ MIN_HOLD_BARS   = 6            # minimum bars before position change is allowed
 FLAT_BUFFER     = parent.FLAT_BUFFER_BARS   # 6 bars before day-end: forced flat
 BARS_PER_DAY    = parent.BARS_PER_DAY       # 276
 
+# ------------------------------------------------------- risk & reward shaping
+# Fixed contract scale instead of rolling z-scoring of raw P&L: rewards are expressed
+# in tick-units of the contract (1 tick on 1 contract = $10). A constant divisor keeps
+# the MDP Markov and the value function O(1); raw USD rewards gave value_loss ~1e5
+# and explained_variance ~0 in the first walk-forward run.
+REWARD_SCALE_USD    = TICK_VALUE            # $10 reward unit = 1 tick on 1 contract
+TRADE_STOP_ATR      = 2.5    # exit a trade when adverse excursion from entry hits 2.5×ATR
+ATR_WINDOW          = 14     # Wilder ATR lookback (bars), same convention as features
+UNREAL_PENALTY_COEF = 0.02   # asymmetric per-bar penalty: coef × max(0, −unrealized units)
+
 # ---------------------------------------------------------------- MDP / discount
 GAMMA           = 0.999        # high discount → agent values full-trade P&L
 GAE_LAMBDA      = 0.95         # advantage estimation smoothing

@@ -37,7 +37,7 @@ class TestEnvironment:
         bars, feats = _make_day_frame()
         env = FuturesTradingEnv(bars=bars, features=feats,
                                 trading_days=[pd.Timestamp("2025-06-10")],
-                                min_hold=0, flat_buffer=0)
+                                min_hold=0, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
         env.reset()
         _, _, _, _, info = env.step(2)   # action 2 = long
         assert env.n == 1
@@ -50,7 +50,7 @@ class TestEnvironment:
         bars, feats = _make_day_frame(n_bars=30)
         env = FuturesTradingEnv(bars=bars, features=feats,
                                 trading_days=[pd.Timestamp("2025-06-10")],
-                                min_hold=6, flat_buffer=0)
+                                min_hold=6, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
         env.reset()
         env.step(2)   # enter long at bar 0, bars_held resets to 0
         for _ in range(3):
@@ -63,7 +63,7 @@ class TestEnvironment:
         bars, feats = _make_day_frame(n_bars=30)
         env = FuturesTradingEnv(bars=bars, features=feats,
                                 trading_days=[pd.Timestamp("2025-06-10")],
-                                min_hold=6, flat_buffer=0)
+                                min_hold=6, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
         env.reset()
         env.step(2)   # enter long, bars_held=0
         for _ in range(6):
@@ -110,7 +110,7 @@ class TestEnvironment:
         feats = pd.DataFrame(np.zeros((3, 5)), index=idx, columns=list("abcde"))
         env = FuturesTradingEnv(bars=bars, features=feats,
                                 trading_days=[pd.Timestamp("2025-06-10")],
-                                min_hold=0, flat_buffer=0)
+                                min_hold=0, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
         env.reset()
         # Step 0: enter long (n was 0, so gross=0, cost=1 side charged)
         _, r0, _, _, _ = env.step(2)
@@ -137,7 +137,7 @@ class TestEnvironment:
         feats = pd.DataFrame(np.zeros((3, 5)), index=idx, columns=list("abcde"))
         env = FuturesTradingEnv(bars=bars, features=feats,
                                 trading_days=[pd.Timestamp("2025-06-10")],
-                                min_hold=0, flat_buffer=0)
+                                min_hold=0, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
         env.reset()
         env.step(2)   # enter long (cost charged)
         _, r_hold, _, _, _ = env.step(2)  # hold long (no cost)
@@ -162,7 +162,7 @@ class TestEnvironment:
         feats = pd.DataFrame(np.zeros((4, 5)), index=idx, columns=list("abcde"))
         env = FuturesTradingEnv(bars=bars, features=feats,
                                 trading_days=[pd.Timestamp("2025-06-10")],
-                                min_hold=0, flat_buffer=0)
+                                min_hold=0, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
         env.reset()
         env.step(2)   # enter long
         env.step(2)   # hold long (n=+1, d_price = 101-101 = 0)
@@ -186,7 +186,7 @@ class TestEnvironment:
         bars, feats = _make_day_frame(n_bars=5)
         env = FuturesTradingEnv(bars=bars, features=feats,
                                 trading_days=[pd.Timestamp("2025-06-10")],
-                                min_hold=0, flat_buffer=0)
+                                min_hold=0, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
         env.reset()
         dones = []
         for _ in range(5):
@@ -200,7 +200,7 @@ class TestEnvironment:
         bars, feats = _make_day_frame(n_bars=10)
         env = FuturesTradingEnv(bars=bars, features=feats,
                                 trading_days=[pd.Timestamp("2025-06-10")],
-                                min_hold=0, flat_buffer=0)
+                                min_hold=0, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
         env.reset()
         obs1, _, _, _, _ = env.step(1)   # step to bar 1
         obs1_copy = obs1.copy()
@@ -300,7 +300,7 @@ class TestTimeOfDayFeature:
         bars, feats = _make_day_frame(n_bars=5)  # index starts 2025-06-10 06:00
         env = FuturesTradingEnv(bars=bars, features=feats,
                                 trading_days=[pd.Timestamp("2025-06-10")],
-                                min_hold=0, flat_buffer=0)
+                                min_hold=0, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
         obs0, _ = env.reset()
         theta = 2 * np.pi * (6 * 3600) / 86400
         assert np.isclose(obs0[-2], np.sin(theta))
@@ -340,7 +340,7 @@ class TestEnvironmentMultiDay:
         from alpharesearch.rl.env import FuturesTradingEnv
         bars, feats, days = self._two_day_bars()
         env = FuturesTradingEnv(bars=bars, features=feats, trading_days=days,
-                                min_hold=0, flat_buffer=0)
+                                min_hold=0, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
         env.reset()
         assert env.day_idx == 0
         for _ in range(5):
@@ -355,7 +355,7 @@ class TestEnvironmentMultiDay:
         from alpharesearch.rl.env import FuturesTradingEnv
         bars, feats, days = self._two_day_bars()
         env = FuturesTradingEnv(bars=bars, features=feats, trading_days=days,
-                                min_hold=0, flat_buffer=0)
+                                min_hold=0, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
         _, info = env.reset(options={"day_idx": 1})
         assert env.day_idx == 1
         assert info["day"] == days[1]
@@ -366,7 +366,7 @@ class TestEnvironmentMultiDay:
         from alpharesearch.rl.env import FuturesTradingEnv
         bars, feats, days = self._two_day_bars()
         env = FuturesTradingEnv(bars=bars, features=feats, trading_days=days,
-                                min_hold=0, flat_buffer=0)
+                                min_hold=0, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
         env.reset(options={"day_idx": 1})  # start on last day
         for _ in range(5):
             _, _, term, _, _ = env.step(1)
@@ -545,7 +545,7 @@ class TestEconomicSanity:
                              columns=[f"f{i}" for i in range(8)])
 
         env = FuturesTradingEnv(bars=bars, features=feats, trading_days=days,
-                                min_hold=0, flat_buffer=0)
+                                min_hold=0, flat_buffer=0, reward_scale=1.0, trade_stop_atr=0.0)
 
         total_pnl = 0.0
         total_trades = 0
@@ -567,3 +567,172 @@ class TestEconomicSanity:
         # P&L should be approximately -cost_paid (within noise + gross P&L fluctuation)
         assert abs(total_pnl + cost_paid) < abs(cost_paid) + 5000, (
             f"P&L {total_pnl:.0f} should ≈ -cost {-cost_paid:.0f}")
+
+
+# ============================================================ Risk & reward shaping
+
+class TestRiskAndReward:
+    """2.5×ATR per-trade stop, fixed-tick reward scale, adverse-unrealized penalty."""
+
+    N_WARM = 15  # bars needed for Wilder ATR(14) to warm up on constant-range data
+
+    @staticmethod
+    def _frame(opens, highs, lows, closes):
+        n = len(closes)
+        idx = pd.date_range("2025-06-10 06:00", periods=n, freq="5min")
+        bars = pd.DataFrame({
+            "open": np.asarray(opens, dtype=float),
+            "high": np.asarray(highs, dtype=float),
+            "low": np.asarray(lows, dtype=float),
+            "close": np.asarray(closes, dtype=float),
+            "volume": 0.0,
+            "trading_day": pd.Timestamp("2025-06-10"),
+            "bar_from_end": np.arange(n - 1, -1, -1),
+        }, index=idx)
+        feats = pd.DataFrame(0.0, index=idx, columns=["f0"])
+        return bars, feats
+
+    def _warm_frame(self, nxt=None):
+        """15 flat bars (TR=0.6 -> ATR warms to 0.6 by index 13). Entering at the
+        step on bar 13 fills at close[14]=100, so a long's stop = 100 - 2.5*0.6 = 98.5
+        and the first intra-bar check is bar 15 (the ``nxt`` bar)."""
+        opens = [100.0] * self.N_WARM
+        highs = [100.3] * self.N_WARM
+        lows = [99.7] * self.N_WARM
+        closes = [100.0] * self.N_WARM
+        if nxt is not None:
+            o, h, l, c = nxt
+            opens.append(o); highs.append(h); lows.append(l); closes.append(c)
+        return self._frame(opens, highs, lows, closes)
+
+    def _env(self, bars, feats, **kw):
+        from alpharesearch.rl.env import FuturesTradingEnv
+        defaults = dict(min_hold=0, flat_buffer=0)
+        defaults.update(kw)
+        return FuturesTradingEnv(bars=bars, features=feats,
+                                 trading_days=[pd.Timestamp("2025-06-10")],
+                                 **defaults)
+
+    def test_atr_stop_exits_long_at_stop_price(self):
+        """Low pierces the stop intra-bar (open above it) → filled at stop, flat."""
+        bars, feats = self._warm_frame(nxt=(99.6, 99.9, 98.0, 99.0))
+        env = self._env(bars, feats)  # defaults: stop on, scale from config
+        env.reset()
+        for _ in range(13):
+            env.step(1)               # stay flat to bar 13
+        env.step(2)                   # go long -> fills at close[14]=100, stop=98.5
+        assert env.n == 1
+        _, r, _, _, info = env.step(2)  # bar 15: low 98.0 <= 98.5 → stopped
+        from alpharesearch.rl.config import CONTRACT_SIZE, COST_PER_SIDE, REWARD_SCALE_USD
+        expected = (1 * (98.5 - 100.0) * CONTRACT_SIZE - 1 * COST_PER_SIDE) / REWARD_SCALE_USD
+        assert env.n == 0
+        assert info.get("stopped") is True
+        assert r == pytest.approx(expected)
+
+    def test_atr_stop_gap_fills_at_open(self):
+        """Open below the stop → filled at the (worse) open price, not the stop."""
+        bars, feats = self._warm_frame(nxt=(98.0, 98.3, 97.5, 97.8))
+        env = self._env(bars, feats)
+        env.reset()
+        for _ in range(13):
+            env.step(1)
+        env.step(2)                   # long -> fills at close[14]=100, stop 98.5
+        _, r, _, _, info = env.step(2)  # bar 15 open 98.0 < 98.5 → fill 98.0
+        from alpharesearch.rl.config import CONTRACT_SIZE, COST_PER_SIDE, REWARD_SCALE_USD
+        expected = (1 * (98.0 - 100.0) * CONTRACT_SIZE - 1 * COST_PER_SIDE) / REWARD_SCALE_USD
+        assert env.n == 0
+        assert r == pytest.approx(expected)
+
+    def test_atr_stop_short_side(self):
+        """Symmetric: short entered at 100 → stop at 101.5, high pierces it."""
+        opens = [100.0] * self.N_WARM + [100.4]
+        highs = [100.3] * self.N_WARM + [101.6]
+        lows = [99.7] * self.N_WARM + [100.2]
+        closes = [100.0] * self.N_WARM + [101.0]
+        bars, feats = self._frame(opens, highs, lows, closes)
+        env = self._env(bars, feats)
+        env.reset()
+        for _ in range(13):
+            env.step(1)
+        env.step(0)                   # short -> fills at close[14]=100, stop=101.5
+        assert env.n == -1
+        _, _, _, _, info = env.step(0)  # bar 15 high 101.6 >= 101.5 → stopped
+        assert env.n == 0
+        assert info.get("stopped") is True
+
+    def test_stop_overrides_min_hold(self):
+        """A risk exit fires even inside the min-hold window."""
+        bars, feats = self._warm_frame(nxt=(99.6, 99.9, 98.0, 99.0))
+        env = self._env(bars, feats, min_hold=6)
+        env.reset()
+        for _ in range(13):
+            env.step(1)
+        env.step(2)                   # enter long, bars_held=0
+        env.step(2)                   # stopped despite bars_held=1 < 6
+        assert env.n == 0
+
+    def test_stop_disabled_when_zero(self):
+        """trade_stop_atr=0.0 → no forced exit, position held through the low."""
+        bars, feats = self._warm_frame(nxt=(99.6, 99.9, 98.0, 99.0))
+        env = self._env(bars, feats, trade_stop_atr=0.0, reward_scale=1.0)
+        env.reset()
+        for _ in range(13):
+            env.step(1)
+        env.step(2)                   # long -> entry close[14]=100
+        _, r, _, _, info = env.step(2)  # hold into close 99, no stop
+        assert env.n == 1
+        assert info.get("stopped") is False
+        from alpharesearch.rl.config import CONTRACT_SIZE, UNREAL_PENALTY_COEF
+        gross = 1 * (99.0 - 100.0) * CONTRACT_SIZE  # -100 USD
+        unreal_ticks = gross / 1.0                  # scale=1 → -100 "units"
+        expected = gross - UNREAL_PENALTY_COEF * max(0.0, -unreal_ticks)
+        assert r == pytest.approx(expected)
+
+    def test_reward_scaled_to_fixed_tick_unit(self):
+        """+1.0 price move on 1 contract = 100 USD = 10 tick-units (scale $10)."""
+        closes = [100.0] * self.N_WARM + [101.0]
+        bars, feats = self._frame([100.0] * len(closes),
+                                  [p + 0.3 for p in closes],
+                                  [p - 0.3 for p in closes], closes)
+        env = self._env(bars, feats, trade_stop_atr=0.0, unreal_penalty_coef=0.0)
+        env.reset()
+        for _ in range(13):
+            env.step(1)
+        env.step(2)                   # long -> entry close[14]=100
+        _, r, _, _, _ = env.step(2)   # hold into close 101
+        from alpharesearch.rl.config import CONTRACT_SIZE, REWARD_SCALE_USD
+        assert r == pytest.approx(1 * 1.0 * CONTRACT_SIZE / REWARD_SCALE_USD)
+
+    def test_unrealized_penalty_on_adverse_excursion(self):
+        """Adverse cumulative unrealized P&L is penalized per bar; favourable is not."""
+        # adverse: long at 100, close 99
+        bars, feats = self._warm_frame(nxt=(100.0, 100.3, 98.7, 99.0))
+        env = self._env(bars, feats, trade_stop_atr=0.0, reward_scale=1.0)
+        env.reset()
+        for _ in range(13):
+            env.step(1)
+        env.step(2)                   # long -> entry close[14]=100
+        _, r_adv, _, _, _ = env.step(2)
+        # hold (no change) → no cost; gross -100; penalty = coef * 100 units adverse
+        from alpharesearch.rl.config import UNREAL_PENALTY_COEF
+        assert r_adv == pytest.approx(-100.0 - UNREAL_PENALTY_COEF * 100.0)
+
+        # favourable: long at 100, close 101 → no penalty
+        bars2, feats2 = self._warm_frame(nxt=(100.0, 101.3, 99.7, 101.0))
+        env2 = self._env(bars2, feats2, trade_stop_atr=0.0, reward_scale=1.0)
+        env2.reset()
+        for _ in range(13):
+            env2.step(1)
+        env2.step(2)
+        _, r_fav, _, _, _ = env2.step(2)
+        assert r_fav == pytest.approx(100.0)  # pure gross, zero penalty
+
+    def test_flat_position_has_no_penalty(self):
+        """Flat bars accrue no unrealized penalty."""
+        bars, feats = self._warm_frame(nxt=(100.0, 100.3, 99.7, 100.0))
+        env = self._env(bars, feats, trade_stop_atr=0.0, reward_scale=1.0)
+        env.reset()
+        for _ in range(14):
+            env.step(1)
+        _, r, _, _, _ = env.step(1)   # stay flat at bar 14
+        assert r == pytest.approx(0.0)

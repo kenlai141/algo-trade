@@ -92,7 +92,7 @@ def evaluate_agent(
     # Max drawdown of cumulative equity (starts at 0, can go negative)
     equity = np.cumsum(rewards)
     peak = np.maximum.accumulate(equity)
-    max_dd = float((equity - peak).min())  # worst USD drawdown
+    max_dd = float((equity - peak).min())  # worst drawdown in reward units (ticks)
 
     # Trade counts: position changes (including entries and exits)
     changes = np.diff(positions, prepend=0.0)

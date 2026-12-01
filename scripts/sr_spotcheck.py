@@ -36,6 +36,7 @@ Usage:
     .venv/Scripts/python.exe scripts/sr_spotcheck.py --days 6 --seed 7
     .venv/Scripts/python.exe scripts/sr_spotcheck.py --level-set pivots  # the cluster stream
     .venv/Scripts/python.exe scripts/sr_spotcheck.py --no-placebo     # charts only
+    .venv/Scripts/python.exe scripts/sr_spotcheck.py --no-placebo --html data_cache/sr_days.html
 """
 from __future__ import annotations
 
@@ -523,6 +524,196 @@ def make_charts(bars, sw, ld, lvl, days, out_path) -> None:
     print(f"\nchart written: {out_path}")
 
 
+def _jsonable(v):
+    """float or None - NaN/inf would be invalid JSON and the JS side has to see null to
+    break the level step line rather than draw a spike to zero."""
+    v = float(v)
+    return v if np.isfinite(v) else None
+
+
+def _day_payload(bars, sw, ld, lvl, day):
+    """Everything one interactive panel needs for a single day, as plain JSON-safe values.
+
+    The x-axis is the bar index, not the timestamp: the M5 grid is contiguous inside a
+    trading day, so plotting against the index keeps candles evenly spaced and lets the
+    level step lines line up with the bars they were computed from.
+    """
+    idx = bars.index[bars["trading_day"] == day]
+    d, swd, ldd = bars.loc[idx], sw.loc[idx], ld.loc[idx]
+    o = [_jsonable(x) for x in d["open"]]
+    h = [_jsonable(x) for x in d["high"]]
+    l = [_jsonable(x) for x in d["low"]]
+    c = [_jsonable(x) for x in d["close"]]
+    ish = swd["swing_high_mark"].to_numpy()
+    isl = swd["swing_low_mark"].to_numpy()
+    lo_all = min(x for x in l if x is not None)
+    hi_all = max(x for x in h if x is not None)
+    ph = _jsonable(lvl.loc[idx, "prev_high"].iloc[0])
+    pl = _jsonable(lvl.loc[idx, "prev_low"].iloc[0])
+    rounds = sorted(float(r) for r in (d["close"] / 50).round().mul(50).unique()
+                    if lo_all <= r <= hi_all)
+    note = (f"{len(d)} bars   range {lo_all:.2f}-{hi_all:.2f}   open {o[0]:.2f}")
+    if ph is not None:
+        note += f"   prior-day high {ph:.2f} -> touched={hi_all >= ph}"
+    if pl is not None:
+        note += f"   prior-day low {pl:.2f} -> touched={lo_all <= pl}"
+    return {
+        "date": str(pd.Timestamp(day).date()),
+        "span": f"{idx[0].strftime('%H:%M')} -> {idx[-1].strftime('%H:%M')} HKT",
+        "note": note,
+        "times": [t.strftime("%H:%M") for t in idx],
+        "o": o, "h": h, "l": l, "c": c,
+        "res": [_jsonable(x) for x in ldd["resistance_level"]],
+        "sup": [_jsonable(x) for x in ldd["support_level"]],
+        "ph": ph, "pl": pl,
+        "rounds": rounds,
+        "mh": [{"i": int(i), "p": h[i]} for i in range(len(h)) if ish[i] == 1 and h[i] is not None],
+        "ml": [{"i": int(i), "p": l[i]} for i in range(len(l)) if isl[i] == 1 and l[i] is not None],
+    }
+
+
+def make_html(bars, sw, ld, lvl, days, out_path) -> None:
+    """Self-contained interactive HTML - no CDN, no plotly, works offline by double-clicking.
+
+    It is the same extraction as make_charts (pivots, the 5-day running-extreme channel,
+    the prior-day extremes, the round grid), just inspectable: toggle each layer off to see
+    what it adds, hover any bar for its OHLC and the level sitting there, drag to zoom. The
+    point is to let a human verify the level *placement* is faithful before trusting the
+    placebo verdict in the tables - the charts are evidence, not decoration.
+    """
+    import json
+
+    payload = {"meta": __doc__.splitlines()[0],
+               "days": [_day_payload(bars, sw, ld, lvl, d) for d in days]}
+    html = _HTML_TEMPLATE.replace("__DATA__", json.dumps(payload, separators=(",", ":")))
+    Path(out_path).write_text(html, encoding="utf-8")
+    print(f"interactive html written: {out_path}  "
+          f"({len(html) // 1024} KB, {len(days)} days)")
+
+
+_HTML_TEMPLATE = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Support / Resistance spot-check</title>
+<style>
+  :root { --res:#c0392b; --sup:#2e8b57; --prev:#8e44ad; --round:#e67e22; --close:#1f3b73; }
+  * { box-sizing: border-box; }
+  body { font: 13px/1.4 -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; margin: 0; color: #222; background: #fafafa; }
+  header { padding: 12px 16px; background: #fff; border-bottom: 1px solid #e2e2e2; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  .sub { color: #666; font-size: 12px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; background: #fff; border-bottom: 1px solid #eee; position: sticky; top: 0; z-index: 5; }
+  .tabs button { border: 1px solid #ccc; background: #f4f4f4; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+  .tabs button.on { background: #1f3b73; color: #fff; border-color: #1f3b73; }
+  .layers label { margin-right: 12px; cursor: pointer; white-space: nowrap; }
+  .layers input { vertical-align: middle; margin-right: 3px; }
+  button.act { border: 1px solid #ccc; background: #fff; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+  #wrap { padding: 12px 16px; }
+  #note { margin: 2px 0 8px; color: #444; }
+  #chart { position: relative; background: #fff; border: 1px solid #e2e2e2; border-radius: 8px; }
+  svg { display: block; width: 100%; height: auto; cursor: crosshair; user-select: none; }
+  #tip { position: absolute; pointer-events: none; background: rgba(255,255,255,.97); border: 1px solid #ccc; border-radius: 6px; padding: 6px 8px; font-size: 11px; box-shadow: 0 2px 6px rgba(0,0,0,.12); display: none; white-space: nowrap; }
+  #tip b { color: #1f3b73; }
+  .k { display:inline-block; width: 46px; color:#888; }
+  footer { padding: 10px 16px 24px; color: #777; font-size: 11px; }
+</style></head>
+<body>
+<header><h1 id="title">Support / Resistance spot-check</h1>
+  <div class="sub">Candles are the day's raw M5 bars. Every overlay is what the causal extractor actually returned - no future information. Toggle a layer to see if the day's reaction tracks it. Drag horizontally to zoom, double-click to reset.</div>
+</header>
+<div class="bar">
+  <span class="tabs" id="tabs"></span>
+  <span class="layers" id="layers"></span>
+  <button class="act" id="reset">reset zoom</button>
+</div>
+<div id="wrap"><div id="note"></div><div id="chart"><svg id="svg" viewBox="0 0 1000 470" preserveAspectRatio="none"></svg><div id="tip"></div></div></div>
+<footer id="foot"></footer>
+<script>
+const DATA = __DATA__;
+const W=1000,H=470,mL=56,mR=18,mT=14,mB=30;
+let cur=0, view=null;
+const T={candles:true,res:true,sup:true,prev:true,rounds:true,swings:true};
+const LBL={candles:'candles',res:'resistance (5d)',sup:'support (5d)',prev:'prior-day extremes',rounds:'round $50 grid',swings:'confirmed pivots'};
+const day=()=>DATA.days[cur];
+
+function bounds(){
+  const D=day(), n=D.o.length-1;
+  const i0=view?view[0]:0, i1=view?view[1]:n;
+  let lo=Infinity, hi=-Infinity;
+  const add=v=>{ if(v!=null){ if(v<lo)lo=v; if(v>hi)hi=v; } };
+  for(let i=i0;i<=i1;i++){
+    if(T.candles){ add(D.l[i]); add(D.h[i]); }
+    if(T.res) add(D.res[i]);
+    if(T.sup) add(D.sup[i]);
+  }
+  if(T.prev){ add(D.ph); add(D.pl); }
+  if(!isFinite(lo)){ for(let i=0;i<=n;i++){add(D.l[i]);add(D.h[i]);} }
+  const pad=(hi-lo)*0.06||1; return {i0,i1,lo:lo-pad,hi:hi+pad};
+}
+function niceTicks(lo,hi,n){const s0=(hi-lo)/n,m=Math.pow(10,Math.floor(Math.log10(s0))),r=s0/m;let st=(r<1.5?1:r<3?2:r<7?5:10)*m;const out=[];for(let v=Math.ceil(lo/st)*st;v<=hi+1e-9;v+=st)out.push(v);return out;}
+
+function render(){
+  const D=day(), b=bounds(), n=D.o.length-1;
+  const dx=(W-mL-mR)/Math.max(1,b.i1-b.i0);
+  const X=i=>mL+(i-b.i0)*dx, Y=p=>mT+(b.hi-p)/(b.hi-b.lo)*(H-mT-mB);
+  let s='';
+  niceTicks(b.lo,b.hi,6).forEach(t=>{const y=Y(t);s+=`<line x1="${mL}" y1="${y}" x2="${W-mR}" y2="${y}" stroke="#eee"/><text x="${mL-5}" y="${y+3}" font-size="10" text-anchor="end" fill="#777">${t.toFixed(1)}</text>`;});
+  const step=Math.max(1,Math.round((b.i1-b.i0)/9));
+  for(let i=b.i0;i<=b.i1;i+=step) s+=`<text x="${X(i)}" y="${H-mB+16}" font-size="9" text-anchor="middle" fill="#777">${D.times[i]}</text>`;
+  const line=(arr,color,dash,w)=>{let d='',pen=false;for(let i=b.i0;i<=b.i1;i++){const v=arr[i];if(v==null){pen=false;continue;}d+=(pen?'L':'M')+X(i).toFixed(1)+' '+Y(v).toFixed(1)+' ';pen=true;}return d?`<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" ${dash?'stroke-dasharray="5 3"':''}/>`:'';};
+  const hline=(p,color,dash,lab)=>{if(p==null||p<b.lo||p>b.hi)return '';const y=Y(p);return `<line x1="${mL}" y1="${y}" x2="${W-mR}" y2="${y}" stroke="${color}" stroke-width="1.2" ${dash?'stroke-dasharray="3 3"':''}/><text x="${W-mR-2}" y="${y-3}" fill="${color}" font-size="10" text-anchor="end">${lab} ${p.toFixed(2)}</text>`;};
+  if(T.rounds) D.rounds.forEach(r=>s+=`<line x1="${mL}" y1="${Y(r)}" x2="${W-mR}" y2="${Y(r)}" stroke="var(--round)" stroke-width="0.7" stroke-dasharray="2 4" opacity="0.6"/>`);
+  if(T.prev){s+=hline(D.ph,'var(--prev)',true,'prev high');s+=hline(D.pl,'var(--prev)',true,'prev low');}
+  if(T.res)s+=line(D.res,'var(--res)',false,1.7);
+  if(T.sup)s+=line(D.sup,'var(--sup)',false,1.7);
+  if(T.candles){const bw=Math.max(1.5,dx*0.62);for(let i=b.i0;i<=b.i1;i++){if(D.h[i]==null)continue;const up=D.c[i]>=D.o[i],col=up?'#2e8b57':'#c0392b',xw=X(i);s+=`<line x1="${xw}" y1="${Y(D.h[i])}" x2="${xw}" y2="${Y(D.l[i])}" stroke="${col}" stroke-width="1"/>`;const yo=Y(D.o[i]),yc=Y(D.c[i]);s+=`<rect x="${xw-bw/2}" y="${Math.min(yo,yc)}" width="${bw}" height="${Math.max(1,Math.abs(yc-yo))}" fill="${col}" opacity="0.9"/>`;}}
+  if(T.swings){D.mh.forEach(m=>{if(m.i>=b.i0&&m.i<=b.i1){const x=X(m.i),y=Y(m.p);s+=`<path d="M${x-5} ${y-8}L${x+5} ${y-8}L${x} ${y-1}Z" fill="var(--res)"/>`;}});D.ml.forEach(m=>{if(m.i>=b.i0&&m.i<=b.i1){const x=X(m.i),y=Y(m.p);s+=`<path d="M${x-5} ${y+8}L${x+5} ${y+8}L${x} ${y+1}Z" fill="var(--sup)"/>`;}});}
+  s+=`<line id="cx" x1="0" y1="${mT}" x2="0" y2="${H-mB}" stroke="#333" stroke-dasharray="2 2" opacity="0"/>`;
+  s+=`<rect id="sel" x="0" y="${mT}" width="0" height="${H-mT-mB}" fill="#1f3b73" opacity="0"/>`;
+  const svg=document.getElementById('svg'); svg.innerHTML=s;
+  svg._b=b; svg._X=X; svg._dx=dx;
+  document.getElementById('note').innerHTML=`<b>${D.date}</b> (${D.span}) &nbsp; ${D.note}`;
+}
+
+function buildTabs(){document.getElementById('tabs').innerHTML=DATA.days.map((d,i)=>`<button data-i="${i}" class="${i===cur?'on':''}">${d.date}</button>`).join('');}
+function buildLayers(){document.getElementById('layers').innerHTML=Object.keys(T).map(k=>`<label><input type="checkbox" data-k="${k}" ${T[k]?'checked':''}>${LBL[k]}</label>`).join('');}
+
+document.getElementById('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cur=+b.dataset.i;view=null;buildTabs();render();});
+document.getElementById('layers').addEventListener('change',e=>{T[e.target.dataset.k]=e.target.checked;render();});
+document.getElementById('reset').addEventListener('click',()=>{view=null;render();});
+
+const svg=document.getElementById('svg'), tip=document.getElementById('tip');
+let drag=null;
+function vx(e){const r=svg.getBoundingClientRect();return (e.clientX-r.left)/r.width*W;}
+svg.addEventListener('mousedown',e=>{drag={x0:vx(e)};});
+svg.addEventListener('mousemove',e=>{
+  const b=svg._b; if(!b)return; const x=vx(e);
+  if(drag){drag.x1=x;const sel=svg.querySelector('#sel');const a=Math.min(drag.x0,x),c2=Math.max(drag.x0,x);sel.setAttribute('x',a);sel.setAttribute('width',c2-a);sel.setAttribute('opacity','0.15');tip.style.display='none';return;}
+  const i=Math.round((x-mL)/svg._dx+b.i0); if(i<b.i0||i>b.i1||i<0||i>=day().o.length){tip.style.display='none';svg.querySelector('#cx').setAttribute('opacity','0');return;}
+  const D=day(),cx=svg._X(i);svg.querySelector('#cx').setAttribute('x1',cx);svg.querySelector('#cx').setAttribute('x2',cx);svg.querySelector('#cx').setAttribute('opacity','0.5');
+  const fmt=v=>v==null?'-':v.toFixed(2);
+  let rows=`<b>${D.date} ${D.times[i]}</b><br><span class="k">O</span>${fmt(D.o[i])} <span class="k">H</span>${fmt(D.h[i])}<br><span class="k">L</span>${fmt(D.l[i])} <span class="k">C</span>${fmt(D.c[i])}<br><span class="k">resist</span>${fmt(D.res[i])} <span class="k">support</span>${fmt(D.sup[i])}<br>`;
+  if(D.ph!=null)rows+=`<span class="k">p-high</span>${fmt(D.ph)} <span class="k">p-low</span>${fmt(D.pl)}<br>`;
+  tip.innerHTML=rows; tip.style.display='block';
+  const r=svg.getBoundingClientRect(); tip.style.left=Math.min(r.width-150, cx/W*r.width+12)+'px'; tip.style.top=(e.clientY-r.top+12)+'px';
+});
+svg.addEventListener('mouseleave',()=>{tip.style.display='none';if(svg._b)svg.querySelector('#cx').setAttribute('opacity','0');});
+window.addEventListener('mouseup',e=>{
+  if(!drag||drag.x1==null){drag=null;return;}
+  const b=svg._b, dx=svg._dx; const toI=x=>Math.round((x-mL)/dx+b.i0);
+  let a=Math.max(0,toI(Math.min(drag.x0,drag.x1))), c2=Math.min(day().o.length-1,toI(Math.max(drag.x0,drag.x1)));
+  drag=null; svg.querySelector('#sel').setAttribute('opacity','0');
+  if(c2-a>=3){view=[a,c2];render();}
+});
+svg.addEventListener('dblclick',()=>{view=null;render();});
+
+document.getElementById('title').textContent=DATA.meta;
+document.getElementById('foot').textContent=`${DATA.days.length} sampled trading days - XAUUSD M5. Levels are causal: a pivot is only drawn where it was knowable (3 bars later), and the channel is the running extreme of confirmed pivots only.`;
+buildTabs();buildLayers();render();
+</script>
+</body></html>
+"""
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--days", type=int, default=4, help="random trading days to sample")
@@ -535,6 +726,8 @@ def main() -> None:
                          "placebo; pivots = the clustered-pivot stream with a cross-day placebo")
     ap.add_argument("--no-placebo", action="store_true", help="skip the sweep and control")
     ap.add_argument("--out", default=str(Path(config.CACHE_DIR) / "sr_spotcheck.png"))
+    ap.add_argument("--html", default=str(Path(config.CACHE_DIR) / "sr_spotcheck.html"),
+                    help="interactive HTML output path; pass '' to skip")
     args = ap.parse_args()
 
     bars = load_bars()
@@ -555,6 +748,8 @@ def main() -> None:
         describe_day(bars, sw, ld, lvl, day)
 
     make_charts(bars, sw, ld, lvl, sorted(sample), args.out)
+    if args.html:
+        make_html(bars, sw, ld, lvl, sorted(sample), args.html)
 
     if not args.no_placebo:
         first, last = day_spans(bars)

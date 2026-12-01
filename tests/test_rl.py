@@ -220,37 +220,98 @@ class TestStateBuilder:
     """Group B from spec §10: state builder shape and content."""
 
     def test_obs_shape(self):
-        """build_state returns (n_features + 3,) for the 3 extra scalars."""
+        """build_state returns (n_features + 5,) for 3 scalars + sin/cos time-of-day."""
         from alpharesearch.rl.features import build_state
         feat_row = pd.Series(np.random.randn(90), name="t")
-        obs = build_state(feat_row, position=1, bars_held=10, bars_left=200)
-        assert obs.shape == (93,)
+        ts = pd.Timestamp("2025-06-10 08:30")
+        obs = build_state(feat_row, position=1, bars_held=10, bars_left=200,
+                          timestamp=ts)
+        assert obs.shape == (95,)
         assert obs.dtype == np.float64
 
     def test_position_included(self):
-        """The last 3 dims encode position, bars_held, bars_left (normalized)."""
+        """Extras order: position, bars_held, bars_left, tod_sin, tod_cos."""
         from alpharesearch.rl.features import build_state, BARS_PER_DAY
         feat_row = pd.Series(np.zeros(90), name="t")
-        obs = build_state(feat_row, position=-1, bars_held=12, bars_left=100)
-        assert obs[-3] == -1.0
-        assert np.isclose(obs[-2], 12.0 / BARS_PER_DAY)
-        assert np.isclose(obs[-1], 100.0 / BARS_PER_DAY)
+        ts = pd.Timestamp("2025-06-10 06:00")
+        obs = build_state(feat_row, position=-1, bars_held=12, bars_left=100,
+                          timestamp=ts)
+        assert obs[-5] == -1.0
+        assert np.isclose(obs[-4], 12.0 / BARS_PER_DAY)
+        assert np.isclose(obs[-3], 100.0 / BARS_PER_DAY)
 
     def test_extra_scalars_disabled(self):
-        """When ADD_POSITION/HELD/LEFT=False, extra dims are omitted."""
+        """When all ADD_* flags are False, extra dims are omitted."""
         from alpharesearch.rl import config as rl_cfg
         from alpharesearch.rl.features import build_state
 
-        orig = rl_cfg.ADD_POSITION, rl_cfg.ADD_BARS_HELD, rl_cfg.ADD_BARS_LEFT
+        orig = (rl_cfg.ADD_POSITION, rl_cfg.ADD_BARS_HELD,
+                rl_cfg.ADD_BARS_LEFT, rl_cfg.ADD_TIME_OF_DAY)
         rl_cfg.ADD_POSITION = False
         rl_cfg.ADD_BARS_HELD = False
         rl_cfg.ADD_BARS_LEFT = False
+        rl_cfg.ADD_TIME_OF_DAY = False
         try:
             feat_row = pd.Series(np.zeros(90), name="t")
             obs = build_state(feat_row, position=1, bars_held=5, bars_left=10)
             assert obs.shape == (90,)
         finally:
-            rl_cfg.ADD_POSITION, rl_cfg.ADD_BARS_HELD, rl_cfg.ADD_BARS_LEFT = orig
+            (rl_cfg.ADD_POSITION, rl_cfg.ADD_BARS_HELD,
+             rl_cfg.ADD_BARS_LEFT, rl_cfg.ADD_TIME_OF_DAY) = orig
+
+
+class TestTimeOfDayFeature:
+    """Cyclic time-of-day encoding so the agent can learn intraday seasonality."""
+
+    def test_noon_encoding(self):
+        """12:00 -> theta=pi: sin~0, cos~-1."""
+        from alpharesearch.rl.features import build_state
+        feat_row = pd.Series(np.zeros(10), name="t")
+        ts = pd.Timestamp("2025-06-10 12:00:00")
+        obs = build_state(feat_row, position=0, bars_held=0, bars_left=0,
+                          timestamp=ts)
+        assert np.isclose(obs[-2], 0.0, atol=1e-12)
+        assert np.isclose(obs[-1], -1.0, atol=1e-12)
+
+    def test_midnight_encoding(self):
+        """00:00 -> theta=0: sin~0, cos~+1."""
+        from alpharesearch.rl.features import build_state
+        feat_row = pd.Series(np.zeros(10), name="t")
+        ts = pd.Timestamp("2025-06-10 00:00:00")
+        obs = build_state(feat_row, position=0, bars_held=0, bars_left=0,
+                          timestamp=ts)
+        assert np.isclose(obs[-2], 0.0, atol=1e-12)
+        assert np.isclose(obs[-1], 1.0, atol=1e-12)
+
+    def test_day_boundary_continuity(self):
+        """23:55 and 00:00 must be close in the cyclic embedding."""
+        from alpharesearch.rl.features import build_state
+        feat_row = pd.Series(np.zeros(10), name="t")
+        late = build_state(feat_row, 0, 0, 0, timestamp=pd.Timestamp("2025-06-10 23:55:00"))
+        early = build_state(feat_row, 0, 0, 0, timestamp=pd.Timestamp("2025-06-11 00:00:00"))
+        noon = build_state(feat_row, 0, 0, 0, timestamp=pd.Timestamp("2025-06-10 12:00:00"))
+        wrap_dist = np.hypot(late[-2] - early[-2], late[-1] - early[-1])
+        noon_dist = np.hypot(late[-2] - noon[-2], late[-1] - noon[-1])
+        assert wrap_dist < 0.1 < noon_dist
+
+    def test_env_obs_carries_bar_timestamp(self):
+        """Env observation at bar t encodes that bar's index timestamp."""
+        from alpharesearch.rl.env import FuturesTradingEnv
+        bars, feats = _make_day_frame(n_bars=5)  # index starts 2025-06-10 06:00
+        env = FuturesTradingEnv(bars=bars, features=feats,
+                                trading_days=[pd.Timestamp("2025-06-10")],
+                                min_hold=0, flat_buffer=0)
+        obs0, _ = env.reset()
+        theta = 2 * np.pi * (6 * 3600) / 86400
+        assert np.isclose(obs0[-2], np.sin(theta))
+        assert np.isclose(obs0[-1], np.cos(theta))
+
+    def test_missing_timestamp_raises(self):
+        """With ADD_TIME_OF_DAY on, a missing timestamp is a misuse error."""
+        from alpharesearch.rl.features import build_state
+        feat_row = pd.Series(np.zeros(10), name="t")
+        with pytest.raises(ValueError):
+            build_state(feat_row, position=0, bars_held=0, bars_left=0)
 
 
 # ============================================================ Task 4: Multi-day cycling
@@ -358,7 +419,7 @@ class TestTraining:
                 batch_size=32,
                 checkpoint_dir=Path(tmpdir),
             )
-            obs_dim = feats.shape[1] + 3  # features + 3 extras
+            obs_dim = feats.shape[1] + 5  # features + 3 scalars + 2 time dims
             test_obs = np.zeros(obs_dim)
             action, _ = model.predict(test_obs, deterministic=True)
             assert int(action) in (0, 1, 2)
@@ -386,7 +447,7 @@ class TestTraining:
         from alpharesearch.rl.train import train_agent
 
         bars, feats, days = self._three_day_data()
-        obs_dim = feats.shape[1] + 3
+        obs_dim = feats.shape[1] + 5
         test_obs = np.ones(obs_dim) * 0.5
 
         with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:

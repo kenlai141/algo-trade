@@ -50,6 +50,8 @@ STATE_COLS: list[str] | None = None      # None = use all; list = subset
 ADD_POSITION    = True                   # append current n ∈ {-1,0,+1} to state
 ADD_BARS_HELD   = True                   # append normalized bars_since_entry
 ADD_BARS_LEFT   = True                   # append normalized bars_to_day_end
+ADD_TIME_OF_DAY = True                   # append cyclic sin/cos of wall-clock time (intraday seasonality)
+TIME_CYCLE_SECONDS = 86400               # full cycle = 24h of naive HKT wall-clock
 
 # ---------------------------------------------------------------- training protocol
 N_FOLDS         = parent.N_FOLDS         # 6 walk-forward folds

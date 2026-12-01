@@ -140,6 +140,8 @@ STATE_COLS: list[str] | None = None      # None = use all; list = subset
 ADD_POSITION    = True                   # append current n ∈ {-1,0,+1} to state
 ADD_BARS_HELD   = True                   # append normalized bars_since_entry
 ADD_BARS_LEFT   = True                   # append normalized bars_to_day_end
+ADD_TIME_OF_DAY = True                   # append cyclic sin/cos of wall-clock time (intraday seasonality)
+TIME_CYCLE_SECONDS = 86400               # full cycle = 24h of naive HKT wall-clock
 
 # ---------------------------------------------------------------- training protocol
 N_FOLDS         = parent.N_FOLDS         # 6 walk-forward folds
@@ -154,7 +156,7 @@ CHECKPOINT_DIR  = Path(parent.CACHE_DIR) / "rl_checkpoints"
 class FuturesTradingEnv(gymnasium.Env):
     """
     One episode = one trading day.
-    State: (features, position, bars_held, bars_left)
+    State: (features, position, bars_held, bars_left, time-of-day)
     Action: Discrete(3) → {short, flat, long}
     Reward: linear futures P&L minus round-turn cost on position changes
     """
@@ -245,8 +247,11 @@ def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict]:
 | Position | 1 | `self.n` ∈ {−1, 0, +1} as float |
 | Bars held | 1 | `self.bars_held / BARS_PER_DAY` (normalized) |
 | Bars left | 1 | `self.bars_left / BARS_PER_DAY` (normalized) |
+| Time of day | 2 | `sin/cos(2π · seconds_of_day / 86400)` from the bar's HKT timestamp |
 
-Total obs dimensionality: ~94. NaN handling: filled with 0 (consistent with existing
+Total obs dimensionality: ~96. The cyclic time-of-day pair lets the agent learn
+intraday seasonality (session opens, liquidity pockets) and stays continuous across
+the day boundary. NaN handling: filled with 0 (consistent with existing
 pipeline's `fillna(0)` before z-scoring). The feature block uses the **stationarized**
 frame, already z-scored causal — no further normalization needed for the MLP.
 
@@ -265,6 +270,7 @@ def build_state(
     position: int,
     bars_held: int,
     bars_left: int,
+    timestamp: pd.Timestamp | None = None,
 ) -> np.ndarray:
     """Concatenate feature row + agent-state scalars into observation vector.
 
@@ -273,13 +279,19 @@ def build_state(
         position: -1 / 0 / +1
         bars_held: bars since last position change (0 if flat)
         bars_left: bars remaining in trading day
+        timestamp: bar wall-clock timestamp (naive HKT); required when
+            ADD_TIME_OF_DAY is on (raises ValueError otherwise omitted)
 
     Returns:
-        1-D float64 array of shape (n_features + 3,)
+        1-D float64 array of shape (n_features + n_extras,)
     """
     feat_vec = features.to_numpy(dtype=np.float64)  # 90+ dims
-    extra = np.array([position, bars_held / BARS_PER_DAY, bars_left / BARS_PER_DAY])
-    return np.concatenate([feat_vec, extra])
+    extras = [position, bars_held / BARS_PER_DAY, bars_left / BARS_PER_DAY]
+    # Cyclic time-of-day encoding for intraday seasonality
+    tod = timestamp.hour * 3600 + timestamp.minute * 60 + timestamp.second
+    theta = 2 * np.pi * tod / TIME_CYCLE_SECONDS
+    extras += [np.sin(theta), np.cos(theta)]
+    return np.concatenate([feat_vec, np.asarray(extras, dtype=np.float64)])
 ```
 
 ## 7. Training Protocol
@@ -418,8 +430,10 @@ Reported per OOS fold and aggregated across folds:
 
 ### B. State builder
 
-10. `test_obs_shape` — obs is `(n_features + 3,)` float64.
+10. `test_obs_shape` — obs is `(n_features + 5,)` float64 (3 scalars + sin/cos time).
 11. `test_no_future_in_obs` — mutating bars after `t` does not change obs at `t`.
+12. time-of-day tests — noon/midnight encoding, 23:55↔00:00 cyclic continuity,
+    env obs carries the bar's timestamp, missing timestamp raises.
 
 ### C. Training smoke
 

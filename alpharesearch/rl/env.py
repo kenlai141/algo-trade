@@ -1,6 +1,6 @@
 """Futures-contract trading environment (gymnasium-compatible).
 
-Episode = one trading day. State = (features, position, bars_held, bars_left).
+Episode = one trading day. State = (features, position, bars_held, bars_left, time-of-day).
 Action = Discrete(3) → {short, flat, long}. Reward = linear USD P&L − cost.
 Min-hold constraint: position changes rejected before MIN_HOLD_BARS.
 """
@@ -57,8 +57,9 @@ class FuturesTradingEnv(gym.Env):
         # Observation space: feature cols + optional extras
         n_feat = features.shape[1]
         n_extra = sum(
-            [rl_config.ADD_POSITION, rl_config.ADD_BARS_HELD, rl_config.ADD_BARS_LEFT]
-        )
+            [rl_config.ADD_POSITION, rl_config.ADD_BARS_HELD,
+             rl_config.ADD_BARS_LEFT]
+        ) + 2 * bool(rl_config.ADD_TIME_OF_DAY)
         self.obs_dim = n_feat + n_extra
         self.observation_space = spaces.Box(
             low=-np.inf, high=np.inf, shape=(self.obs_dim,), dtype=np.float64,
@@ -84,6 +85,7 @@ class FuturesTradingEnv(gym.Env):
             position=self.n,
             bars_held=self.bars_held,
             bars_left=bars_left,
+            timestamp=self._day_features.index[self.t],
         )
 
     # ------------------------------------------------------------------ API

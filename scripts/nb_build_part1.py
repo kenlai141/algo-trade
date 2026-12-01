@@ -187,6 +187,13 @@ forward returns are measured from the confirmation bar onward.
 companion [`02_market_structure_verification.ipynb`](02_market_structure_verification.ipynb),
 which asserts the same primitives (pivots are true window extrema, BOS is a genuine cross, swings
 are causal, round levels are exact multiples) before drawing the graph. This report stays on results.
+
+**Its §D applies to the two level tables below.** `levels` and `prior_day_range` are the only rows
+in §3 whose signal is claimed to come from a *price location*, and companion §D shows that claim
+does not survive a matched placebo: transplanted levels score the same, a within-day jittered level
+scores the same, and neither beats the level-free event of "the day printed a new extreme". Read
+the level rows as breakout timing, not as support/resistance, and do not carry them into a feature
+rationale without that control.
 """),
         code('''ss = MS.structure_summary(bars)'''),
         code('''print("EVENT STUDY - mean forward return (bps) and hit-rate after each structure event, "
@@ -204,12 +211,14 @@ ss["break_retest"]'''),
       "or get REJECTED (reversal)? The BASE row is the day's first touch of yesterday's level (the "
       "random-walk null); excess_fwd12_bps = each event's fwd-12 over that null. follow_through_6 = "
       "share the reaction stuck 6 bars later (breakout: still beyond the level; rejection: still not "
-      "broken through)")
+      "broken through. PLACEBO-CONTROLLED: the BASE row is ~0 and companion notebook 02 §D shows "
+      "the continuation belongs to the new-extreme event, not to yesterday's level sitting there.")
 ss["prior_day_range"]'''),
         code('''print("DAILY GAPS by size bucket - the gap-fill claim, tested not asserted")
 ss["gaps"]'''),
         code('''print("STATIC LEVELS - clustered historical pivots; reversal_rate = does price bounce "
-      "off the band when it returns?")
+      "off the band when it returns? PLACEBO-CONTROLLED: companion notebook 02 §D shows a "
+      "transplanted day's levels score the same, so read this as local-extreme reversion.")
 ss["levels"]'''),
         code('''# bar anatomy distribution - how much of each 5-min bar is body vs wick (indecision proxy)
 an = MS.bar_anatomy(bars)

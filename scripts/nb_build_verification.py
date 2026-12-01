@@ -1,9 +1,14 @@
 """Market-structure extraction verification notebook cells.
 
-Companion to the main research report. It isolates the two things that prove the
-`market_structure` primitives are extracted correctly and causally - a numeric self-check
-panel and an annotated price chart - so the report itself stays focused on results and this
-material is not duplicated across notebooks (see the cross-reference in §3 of the report).
+Companion to the main research report. It isolates the evidence about the `market_structure`
+primitives - a numeric self-check panel, two annotated price charts, and the placebo control that
+decides whether any extracted support/resistance level carries information - so the report itself
+stays focused on results and this material is not duplicated across notebooks (see the
+cross-reference in §3 of the report).
+
+§D does not reimplement the control. It loads `scripts/sr_spotcheck.py` by path, the same way the
+shared setup cells load `build_cache.py`, so the notebook and the command-line checker can only
+ever disagree if the file itself changed between runs.
 """
 from nb_lib import md, code
 
@@ -69,6 +74,10 @@ pivots (triangles), break-of-structure events (hollow arrows), the $50 round-num
 dotted lines) and the 30-minute opening range (gold). If the markers sit on the actual extrema
 and crosses, the extraction is visually confirmed - the numeric panel above is the assertion,
 this is the picture of it.
+
+**This proves placement, not predictive value.** That a pivot is correctly detected says nothing
+about whether price reacts *because* it is there; §D is the control that tests the claim, and no
+level drawn here should be read as support or resistance until it has been through it.
 """),
         code('''# pick a full-length day near the middle so the window is dense, not a holiday stub
 _sizes = bars.groupby("trading_day").size()
@@ -116,6 +125,9 @@ horizontal levels, with the first bar that breaks above / below and the first ba
 then closes back inside (a rejection) marked. It is the picture behind the report's §3
 prior-day-range table - a breakout that keeps trading beyond the level is a continuation, a
 touch that snaps back is a rejection.
+
+Whether the *level* is what makes that reaction worth trading, as opposed to the day simply
+printing a new extreme, is decided in §D - read the two together.
 """),
         code('''# one day, prior-day high/low as levels, first breakout and first rejection marked
 _sizes = bars.groupby("trading_day").size()
@@ -147,4 +159,122 @@ fig.autofmt_xdate(); plt.tight_layout(); plt.show()
 print(f"prior-day high={ph_:.2f}, prior-day low={pl_:.2f}; "
       f"bars above high={len(brk_up)} (first touch rejected {len(rej_hi)}x), "
       f"bars below low={len(brk_dn)} (first touch rejected {len(rej_lo)}x)")'''),
+
+        md("""## §D Level placebo control
+
+§A–§C establish that levels are *extracted* correctly. This section asks the only question that
+matters for a trade: does price react because a level is there, or because the bar that reached a
+level is, by construction, a bar sitting at a local extreme? Those two hypotheses give the same
+sign, so the only way to separate them is to score the levels against a benchmark that has the
+conditioning and not the location.
+
+This section exists because the naive event study said **+11.6pp of reversal at t=+32** on the
+pivot stream in §B. That number was wrong, and the placebo is what proves it. Both controls below
+run over every full trading day in the cache, computed by
+[`../scripts/sr_spotcheck.py`](../scripts/sr_spotcheck.py) - loaded here rather than copied, so
+the report cannot drift from the checker.
+
+- **Cross-day transplant** (§B's levels): each day's level *offsets from its own open* are
+  re-sourced from a different day via `np.roll`, a guaranteed derangement. Same event geometry,
+  unrelated price location.
+- **Within-day paired placebo** (§C's levels): prior-day extremes are jittered ±10–45 USD and the
+  round grid is rebuilt on a shifted lattice. Because the placebo is scored on the *same day*,
+  that day's drift, range and volatility cancel, so the level must beat a wrong-price-everything-
+  else-identical benchmark on the identical tape.
+- **Level-free baselines**: `any bar at the day's running high`, and `the first bar beyond the
+  open`. Neither contains a level, so they measure the conditioning alone.
+
+Events are scored on the **first touch** only, and dropped if the forward window would cross
+`config.FLAT_BUFFER_BARS` - a touch that cannot be closed same-day is not a trade, so counting it
+would score an edge that is untradeable by construction.
+"""),
+        code('''# loaded by path exactly as the setup cells load build_cache: one implementation of the
+# control, shared by the CLI checker and this notebook
+import importlib.util as _ilu
+
+_srspec = _ilu.spec_from_file_location("sr_spotcheck", ROOT / "scripts" / "sr_spotcheck.py")
+SR = _ilu.module_from_spec(_srspec)
+_srspec.loader.exec_module(SR)
+
+_first, _last = SR.day_spans(bars)
+_atr = MS.atr(bars, 14).to_numpy()
+_full_days = int(sum(1 for a, b in zip(_first, _last) if b - a >= SR.BARS_PER_DAY))
+print(f"placebo control on {len(bars):,} bars / {_full_days} full trading days, seed {SR.SEED}")
+print(f"pivot levels: >= {SR.MIN_PIVOTS} confirmed pivots per 0.5 ATR band over "
+      f"{SR.LOOKBACK_DAYS} days, scored {SR.HORIZON} bars out")
+print(f"named levels: prior-day high/low + $50/$100 grid, scored "
+      f"{', '.join(str(h) + ' bars' for h in SR.NAMED_HORIZONS)} out")
+print(f"dropped where the forward window crosses the last "
+      f"{config.FLAT_BUFFER_BARS * 5} min (config.FLAT_BUFFER_BARS)")'''),
+        md("""### D.1 Pivot-cluster levels (§B) vs a cross-day transplant
+
+The `real levels` row is the number that once justified a support/resistance feature. Read it
+against the row below it."""),
+        code('''_piv_recs, PIVOT_TAB = SR.placebo_control(
+    bars, MS.swings(bars, k=SR.PIVOT_LAG), _atr, _first, _last,
+    SR.MIN_PIVOTS, SR.LOOKBACK_DAYS, SR.SEED)'''),
+        md("""The transplanted levels score *the same or better*, and so does a control that has no
+level in it at all (`any bar at the day's running high`). The reversal was never the level's. It
+is the mean reversion of a local extremum, which every bar at a running high has for free.
+
+### D.2 Named levels (§C and the report's H4/H11) vs a within-day placebo
+
+Prior-day extremes and the round grid are the two families whose distance from the open is
+large enough to be a decision rather than a formality, so they get the sharper control."""),
+        code('''_named_sc, NAMED_TAB = SR.named_control(bars, SR.named_levels(bars, _first, _last, _atr, SR.SEED))
+_gen_tab, EXTREME_TAB = SR.extreme_baseline(bars, _named_sc)
+SR.summarise_named(_named_sc)'''),
+        code('''# the control is only a control if it covers the same days and the same families as the claim.
+# Structural checks only - the numbers above are findings, and a finding must never be asserted
+# into permanence: if a real level effect ever appeared, these checks still pass and the table
+# above is what changes.
+assert len(NAMED_TAB) == _named_sc["family"].nunique(), "a level family was built but not scored"
+assert (NAMED_TAB["pairs"] >= 50).all(), "a family has too few paired days to control for"
+assert NAMED_TAB["paired_t"].notna().all(), "a family has no placebo comparison"
+_touched = (NAMED_TAB["touched_real"] > 0).all() and (NAMED_TAB["touched_placebo"] > 0).all()
+assert _touched, "a placebo level was never touched, so it tested nothing"
+assert len(EXTREME_TAB) == len(NAMED_TAB), "the level-free baseline is missing a family"
+assert len(PIVOT_TAB) == 3 and PIVOT_TAB["n"].notna().all(), "pivot control lost a row"
+_paired_1to1 = ((_named_sc["variant"] == "real").sum()
+                == (_named_sc["variant"] == "placebo").sum())
+assert _paired_1to1, "real and placebo events must be 1:1 or the pairing means nothing"
+print(f"PLACEBO PANEL OK: {len(NAMED_TAB)} named families + pivot stream, "
+      f"{int(NAMED_TAB['pairs'].sum())} real-vs-placebo day pairs, "
+      f"{int(PIVOT_TAB['n'].iloc[0])} pivot levels transplanted")'''),
+        code('''# the same result as a picture: does any family clear its own placebo, let alone break-even cost?
+_cost_bps = config.COST_ROUNDTURN / float(bars["close"].mean()) * 1e4
+_y = np.arange(len(NAMED_TAB))
+fig, ax = plt.subplots(figsize=(9, 4))
+ax.axvspan(-_cost_bps, _cost_bps, color="#f59e0b", alpha=0.18, zorder=0,
+           label=f"break-even round turn ({_cost_bps:.1f} bps)")
+ax.barh(_y + 0.19, NAMED_TAB["follow3_real"], height=0.36, color="#b3261e",
+        label="real level")
+ax.barh(_y - 0.19, NAMED_TAB["follow3_placebo"], height=0.36, color="#9ca3af",
+        label="same construction at a price nobody watches")
+ax.axvline(0, color="#111827", lw=0.8)
+ax.set_yticks(_y)
+ax.set_yticklabels([f"{f}  (t={t:+.2f})" for f, t in zip(NAMED_TAB["family"], NAMED_TAB["paired_t"])],
+                   fontsize=9)
+ax.invert_yaxis()
+ax.set_xlabel("side-signed 15m return after the first touch (bps); negative = the level held")
+ax.set_title("Named levels vs their within-day placebo - no family separates, "
+             f"max |t| = {NAMED_TAB['paired_t'].abs().max():.2f}")
+ax.legend(fontsize=8, loc="upper right")
+plt.tight_layout(); plt.show()'''),
+        md("""### D.3 Verdict, and what it forbids
+
+Both controls come back null. With six named families the largest |t| a *true* null already
+produces is ~2.0, and no family clears it against its placebo or against the level-free
+new-extreme event. The pooled follow-through sits inside the round-turn cost band in the chart.
+
+So, as a rule for this repo: **no level-based number may be quoted without its placebo row.**
+That binds the report's §3 `levels` and `prior_day_range` tables and hypotheses **H4**
+(round-number rejection) and **H11** (prior-day-high breakout) in §4 and §23. What survives here
+is plain breakout momentum - it is real on the days that print a new extreme, and it needs no
+support/resistance machinery to trade, so it must not be credited to the level that happens to
+sit where the breakout occurred.
+
+Reproduce this section standalone: `.venv/Scripts/python.exe scripts/sr_spotcheck.py --level-set
+both`.
+"""),
     ]

@@ -24,10 +24,15 @@ OUT = ROOT / "notebooks" / "02_market_structure_verification.ipynb"
 TITLE = """# XAUUSD Market-Structure Extraction - Verification
 
 Companion to [`01_alpha_research_xauusd_m5.ipynb`](01_alpha_research_xauusd_m5.ipynb). This
-notebook isolates the evidence that the `market_structure` primitives are extracted correctly:
-a numeric self-check panel and an annotated price chart. It shares the report's setup cells
-(imports, cache-verify gate, `bars` load) so the two notebooks can never disagree about what
-`bars` is.
+notebook isolates the evidence about the `market_structure` primitives: a numeric self-check
+panel (§A), annotated price charts (§B, §C), and the placebo control that decides whether any
+extracted support/resistance level carries information at all (§D). It shares the report's setup
+cells (imports, cache-verify gate, `bars` load) so the two notebooks can never disagree about
+what `bars` is.
+
+**§D is a precondition for reading §B, §C, and the report's §3 level tables.** A level being
+correctly drawn is not a level being worth trading, and the difference is only visible against a
+matched placebo.
 """
 
 

@@ -281,3 +281,32 @@ def test_base_zone_arms_on_a_close_departure(small):
         if checked >= 40:
             break
     assert checked > 0
+
+
+def test_pivot_zones_use_confirmed_marks(small):
+    z = ms.swing_zones(small, k=3, tol=0.25)
+    piv = z[z["kind"] == "pivot"]
+    assert len(piv) > 0
+    assert ((piv["arm_i"] - piv["origin_i"]).to_numpy() == 3).all()   # confirmation lag
+    H, L = small["high"].to_numpy(), small["low"].to_numpy()
+    sup = piv[piv["side"] == -1]
+    for r in sup.head(40).itertuples():
+        assert np.isclose(r.hi, H[r.origin_i])                        # top = swing high
+    dem = piv[piv["side"] == +1]
+    for r in dem.head(40).itertuples():
+        assert np.isclose(r.lo, L[r.origin_i])                        # bottom = swing low
+
+
+def test_swing_zones_is_causal(small):
+    """Appending/scaling FUTURE bars must not change zones armed before the cut."""
+    cut = 3000
+    z1 = ms.swing_zones(small, k=3)
+    d = small.copy()
+    d.iloc[cut:, d.columns.get_loc("high")] *= 2.0
+    d.iloc[cut:, d.columns.get_loc("low")] *= 2.0
+    z2 = ms.swing_zones(d, k=3)
+    a = z1[z1["arm_i"] < cut].reset_index(drop=True)
+    b = z2[z2["arm_i"] < cut].reset_index(drop=True)
+    assert len(a) == len(b)
+    assert np.allclose(a["lo"].to_numpy(), b["lo"].to_numpy())
+    assert np.allclose(a["hi"].to_numpy(), b["hi"].to_numpy())

@@ -324,6 +324,31 @@ def swing_zones(df: pd.DataFrame, k: int = 3, base_min_bars: int = 3,
         else:
             s = e + 1 if e > s else s + 1
 
+    # --- sharp pivots: confirmed single-bar extremes (the degenerate 1-bar base) ---
+    sw = swings(df, k)
+    for p in np.nonzero(sw["swing_high_mark"].to_numpy() == 1)[0]:
+        if not (np.isfinite(a[p]) and a[p] > 0):
+            continue
+        arm_i = p + k
+        if arm_i >= n:
+            continue
+        tip = H[p]
+        rows.append({"zone_id": zid, "kind": "pivot", "side": -1,
+                     "lo": tip - tol * a[p], "hi": tip, "origin_i": int(p),
+                     "arm_i": int(arm_i)})
+        zid += 1
+    for p in np.nonzero(sw["swing_low_mark"].to_numpy() == 1)[0]:
+        if not (np.isfinite(a[p]) and a[p] > 0):
+            continue
+        arm_i = p + k
+        if arm_i >= n:
+            continue
+        tip = L[p]
+        rows.append({"zone_id": zid, "kind": "pivot", "side": +1,
+                     "lo": tip, "hi": tip + tol * a[p], "origin_i": int(p),
+                     "arm_i": int(arm_i)})
+        zid += 1
+
     return pd.DataFrame(rows, columns=["zone_id", "kind", "side", "lo", "hi",
                                         "origin_i", "arm_i"])
 

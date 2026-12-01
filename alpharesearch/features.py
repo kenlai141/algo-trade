@@ -23,6 +23,7 @@ SPECS: dict[str, tuple[str, str]] = {
     # ---- trend
     "ema_ratio_20": ("trend", "close/EMA20 - 1"),
     "ema_ratio_50": ("trend", "close/EMA50 - 1"),
+    "ema250_slope": ("trend", "(EMA250 - EMA250[-12]) / ATR14"),
     "ema_slope_20": ("trend", "(EMA20 - EMA20[-12]) / ATR14"),
     "hma_dist": ("trend", "(close - HMA50) / ATR14"),
     "supertrend_dir": ("trend", "Supertrend(10, 3.0) direction in {-1, +1}"),
@@ -46,6 +47,7 @@ SPECS: dict[str, tuple[str, str]] = {
     "z_close_144": ("mean_reversion", "z of close vs rolling 144-bar mean/std"),
     "z_typical_288": ("mean_reversion", "z of (H+L+C)/3 vs rolling 288-bar mean/std"),
     "dist_ema_20_atr": ("mean_reversion", "(close - EMA20) / ATR14"),
+    "dist_ema_250_atr": ("mean_reversion", "(close - EMA250) / ATR14"),
     "bollinger_pctb_20": ("mean_reversion", "%B of 20-bar 2-sigma Bollinger band"),
     "keltner_pctb": ("mean_reversion", "%B of Keltner band EMA20 +/- 2 ATR14"),
     "dev_from_day_open_atr": ("mean_reversion", "(close - first open of trading day) / ATR14"),
@@ -178,6 +180,10 @@ def _trend(df: pd.DataFrame, out: pd.DataFrame) -> None:
     ema50 = c.ewm(span=50, adjust=False).mean()
     out["ema_ratio_20"] = c / ema20 - 1
     out["ema_ratio_50"] = c / ema50 - 1
+    # 250-span EMA on the M5 close ~= one trading day; its slope (12-bar difference, in ATR
+    # units) is the trend direction the near-EMA leg follows in the displacement regime study.
+    ema250 = c.ewm(span=250, adjust=False).mean()
+    out["ema250_slope"] = (ema250 - ema250.shift(12)) / a
     out["ema_slope_20"] = (ema20 - ema20.shift(12)) / a
     out["hma_dist"] = (c - (2 * c.ewm(span=25, adjust=False).mean()
                             - c.ewm(span=50, adjust=False).mean())) / a
@@ -239,6 +245,7 @@ def _mean_reversion(df: pd.DataFrame, out: pd.DataFrame) -> None:
     out["z_typical_288"] = (tp - mt) / st.replace(0, np.nan)
     e20 = c.ewm(span=20, adjust=False).mean()
     out["dist_ema_20_atr"] = (c - e20) / a
+    out["dist_ema_250_atr"] = (c - c.ewm(span=250, adjust=False).mean()) / a
     ma20 = c.rolling(20, min_periods=20).mean()
     sd20 = c.rolling(20, min_periods=20).std()
     out["bollinger_pctb_20"] = (c - (ma20 - 2 * sd20)) / (4 * sd20).replace(0, np.nan)

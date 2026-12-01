@@ -58,6 +58,40 @@ def test_missing_required_column_raises(small):
         build_features(small.drop(columns=["trading_day"]))
 
 
+# ------------------------------------------------------- EMA250 displacement
+# Hypothesis: trade the *shape* of forward return vs signed distance from a 250-period
+# M5 EMA (follow trend when near, fade when stretched). Both legs need these two columns.
+def test_ema250_features_declared():
+    assert "dist_ema_250_atr" in SPECS
+    assert "ema250_slope" in SPECS
+
+
+def test_ema250_features_produced(feats):
+    assert "dist_ema_250_atr" in feats.columns
+    assert "ema250_slope" in feats.columns
+
+
+def test_dist_ema_250_sign_matches_price_vs_ema(bars, feats):
+    """dist is positive exactly where price sits above the EMA250."""
+    from alpharesearch import market_structure as MS
+    e250 = bars["close"].ewm(span=250, adjust=False).mean()
+    expected = np.sign(bars["close"] - e250)
+    got = feats["dist_ema_250_atr"]
+    m = got.notna() & expected.notna() & (expected != 0)
+    assert np.sign(got[m]).eq(expected[m]).all()
+
+
+def test_ema250_slope_matches_manual(bars, feats):
+    """Recompute (EMA250 - EMA250[-12]) / ATR14 independently and require agreement."""
+    from alpharesearch import market_structure as MS
+    e250 = bars["close"].ewm(span=250, adjust=False).mean()
+    a = MS.atr(bars, 14).replace(0.0, np.nan)
+    expected = (e250 - e250.shift(12)) / a
+    got = feats["ema250_slope"]
+    m = got.notna() & expected.notna()
+    assert np.allclose(got[m], expected[m], rtol=0, atol=0)
+
+
 # ------------------------------------------------------- the central leak test
 def test_no_future_information(bars, feats):
     """Mutating only the TAIL of the sample must not move any earlier value.

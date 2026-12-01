@@ -361,6 +361,61 @@ def atr_cache(bars, d0, d1) -> np.ndarray:
     return _ATR_CACHE[key][d0:d1]
 
 
+def zone_events(bars, zones, horizons=NAMED_HORIZONS, max_search=276 * 5):
+    """Event study: turn each armed zone into its first-return touch EPISODES and label them.
+
+    For a zone (box [lo, hi], side, arm_i) price re-enters when a wick reaches the near edge
+    (supply: high >= lo; demand: low <= hi). Consecutive in-box bars are ONE episode; a new
+    episode needs price to leave and come back. The FIRST episode is `fresh`, later ones while
+    the box is still intact (nothing CLOSED beyond the far edge) are `mitigated`, and the first
+    episode at/after a close-through break is `broken`. `follow{h}` = side-signed forward bps,
+    so a level that held shows a NEGATIVE number (price was rejected back). Tradability: the
+    forward window must end before that day's flat buffer, else the event is dropped (NaN).
+    """
+    H, L, C = (bars[c].to_numpy() for c in ("high", "low", "close"))
+    a = MS.atr(bars, 14).to_numpy()
+    n = len(bars)
+    day_last = (pd.Series(np.arange(n)).groupby(bars["trading_day"].to_numpy())
+                .transform("max").to_numpy())
+    fwd = {h: MS._fwd(bars["close"], h).to_numpy() for h in horizons}
+    rows = []
+    for z in zones.itertuples():
+        lo, hi, side, arm = float(z.lo), float(z.hi), int(z.side), int(z.arm_i)
+        stop = min(n, arm + 1 + max_search)
+        first_break = None
+        for t in range(arm + 1, stop):
+            broke = (C[t] > hi) if side < 0 else (C[t] < lo)
+            if broke:
+                first_break = t
+                break
+        touches, prev = [], False
+        for t in range(arm + 1, stop):
+            inb = (H[t] >= lo) if side < 0 else (L[t] <= hi)
+            if inb and not prev:
+                touches.append(t)
+            prev = inb
+        seen_fresh = broken_taken = False
+        for t in touches:
+            if first_break is not None and t >= first_break:
+                if broken_taken:
+                    continue
+                group, broken_taken = "broken", True
+            elif not seen_fresh:
+                group, seen_fresh = "fresh", True
+            else:
+                group = "mitigated"
+            rec = {"zone_id": z.zone_id, "kind": z.kind, "side": side,
+                   "group": group, "touch_pos": int(t)}
+            for h in horizons:
+                ok = (t + h) <= (day_last[t] - config.FLAT_BUFFER_BARS)
+                rec[f"fwd{h}"] = (float(fwd[h][t] * 1e4)
+                                  if ok and np.isfinite(fwd[h][t]) else np.nan)
+                rec[f"follow{h}"] = (rec[f"fwd{h}"] * side
+                                     if np.isfinite(rec[f"fwd{h}"]) else np.nan)
+            rows.append(rec)
+    return pd.DataFrame(rows)
+
+
 def named_control(bars, ev):
     """Real vs within-day placebo, paired by day, per level family.
 

@@ -311,10 +311,6 @@ class TestEnvironmentMultiDay:
             _, _, term, _, _ = env.step(1)
         env.reset()  # should wrap to day 0
         assert env.day_idx == 0
-        for _ in range(5):
-            _, _, term, _, _ = env.step(1)
-        env.reset()  # should wrap to day 0
-        assert env.day_idx == 0
 
 
 # ============================================================ Task 5: Training

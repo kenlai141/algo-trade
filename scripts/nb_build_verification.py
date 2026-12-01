@@ -277,4 +277,32 @@ sit where the breakout occurred.
 Reproduce this section standalone: `.venv/Scripts/python.exe scripts/sr_spotcheck.py --level-set
 both`.
 """),
+        md("""### D.4 Zone S/R (fresh / unbroken / newest)
+
+The user's own definition (spec `2026-12-01-zone-support-resistance-design.md`): a zone where
+price parked or turned, tradable only while fresh and never-broken, newest governing after a
+break. The test pairs touch #1 against touch #2+ **of the same box** - identical price, identical
+box, only freshness differs. If the fresh mean is not clearly more negative (paired t < -2.5)
+than mitigated and broken, this family joins the others as a documented null - a correctly drawn
+zone is not a zone price respects. `swing_zones` builds the boxes; `SR.zone_control` owns the
+scoring, so the notebook and the CLI checker cannot drift.
+"""),
+        code('''# zone S/R table rendered from sr_spotcheck.zone_control's returned DataFrames (not stdout),
+# so the verdict is derivable and the numbers stay the single-source-of-truth from the CLI.
+zones = MS.swing_zones(bars, k=SR.PIVOT_LAG)
+_z_ev, _z_gm, _z_pr = SR.zone_control(bars, zones, quiet=True)
+_cost = config.COST_ROUNDTURN / float(bars["close"].mean()) * 1e4
+_zt = _z_ev.dropna(subset=["follow3"])
+ZONE_GM, ZONE_PR = _z_gm, _z_pr
+ZONE_FRESH_MEAN = _zt[_zt["group"] == "fresh"].groupby("kind")["follow3"].mean()
+print(f"zones built: {len(zones)} ({int((zones['kind']=='base').sum())} base, "
+      f"{int((zones['kind']=='pivot').sum())} pivot)")
+display(ZONE_GM)
+display(ZONE_PR)
+print(f"cost={_cost:.1f} bps; fresh means (negative=held):")
+print(ZONE_FRESH_MEAN.round(1).to_string())
+print("")
+print("-> an edge needs fresh < -cost AND paired (fresh - mitigated) t < -2.5 AND fresh < broken.")
+print("   Read the contrast t sign: a POSITIVE t means mitigated rejected harder than fresh,")
+print("   the opposite of the thesis. Reproduce: scripts/sr_spotcheck.py --level-set zones")'''),
     ]

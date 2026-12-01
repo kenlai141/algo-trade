@@ -249,3 +249,35 @@ def test_event_counts_are_not_all_zero(small):
     ev = out["events"].set_index("event")
     for name in ["BOS up (break of swing high)", "Inside bar"]:
         assert ev.loc[name, "n"] > 0, f"{name} never fired"
+
+
+# ---------------------------------------------------------------- zones
+def test_swing_zones_shape_and_uniqueness(small):
+    z = ms.swing_zones(small, k=3)
+    assert set(z.columns) >= {"zone_id", "kind", "side", "lo", "hi", "origin_i", "arm_i"}
+    assert z["zone_id"].is_unique
+    assert set(z["kind"]) <= {"base", "pivot"}
+    assert set(z["side"]) <= {-1, 1}
+    assert (z["hi"].to_numpy() >= z["lo"].to_numpy()).all()
+    assert (z["arm_i"].to_numpy() > z["origin_i"].to_numpy()).all()
+    assert z["arm_i"].max() < len(small)
+    assert (z["kind"] == "base").sum() > 0, "no consolidation bases found in 5000 bars"
+
+
+def test_base_zone_arms_on_a_close_departure(small):
+    C = small["close"].to_numpy()
+    a = ms.atr(small, 14).to_numpy()
+    z = ms.swing_zones(small, k=3, base_width=0.5, dep=0.5)
+    bases = z[z["kind"] == "base"]
+    checked = 0
+    for r in bases.itertuples():
+        if not (np.isfinite(a[r.arm_i]) and a[r.arm_i] > 0):
+            continue
+        if r.side < 0:
+            assert C[r.arm_i] < r.lo - 0.5 * a[r.arm_i]        # departed down -> supply
+        else:
+            assert C[r.arm_i] > r.hi + 0.5 * a[r.arm_i]        # departed up   -> demand
+        checked += 1
+        if checked >= 40:
+            break
+    assert checked > 0

@@ -263,6 +263,71 @@ def level_clusters(df: pd.DataFrame, k: int = 3, step_atr: float = 0.5) -> pd.Da
     return pd.DataFrame(rows).sort_values("pivots", ascending=False)
 
 
+def swing_zones(df: pd.DataFrame, k: int = 3, base_min_bars: int = 3,
+                base_width: float = 0.5, dep: float = 0.5, tol: float = 0.25,
+                max_scan: int = 40) -> pd.DataFrame:
+    """Causal support/resistance ZONES: where price parked (a consolidation base) or turned
+    (a sharp pivot) and then DEPARTED. One row per armed zone, leak-free (no forward returns):
+
+        zone_id   unique int
+        kind      'base' (consolidation pocket) | 'pivot' (single swing bar)
+        side      -1 supply/resistance (departure was down, box sits above) |
+                  +1 demand/support    (departure was up,   box sits below)
+        lo, hi    the zone's price box (the consolidation range, or tip +/- tol*ATR)
+        origin_i  first bar of the base / the pivot bar
+        arm_i     bar whose CLOSE departed the box; the zone only exists for events after it
+
+    A box is not a zone until price leaves it (arm). Touch/break/mitigation classification is
+    the event study and lives in sr_spotcheck.zone_events, not here.
+    """
+    n = len(df)
+    H, L, C = df["high"].to_numpy(), df["low"].to_numpy(), df["close"].to_numpy()
+    a = atr(df, 14).to_numpy()
+    rows: list[dict] = []
+    zid = 0
+
+    def arm_scan(b: int, lo: float, hi: float) -> tuple[int, int]:
+        for d in range(b + 1, n):
+            ad = a[d]
+            if not np.isfinite(ad) or ad <= 0:
+                continue
+            if C[d] < lo - dep * ad:
+                return d, -1          # departed down -> supply/resistance
+            if C[d] > hi + dep * ad:
+                return d, +1          # departed up   -> demand/support
+        return 0, 0
+
+    # --- consolidation bases: maximal tight runs of >= base_min_bars bars, then a departure ---
+    s = 0
+    while s < n - base_min_bars:
+        if not np.isfinite(a[s]) or a[s] <= 0:
+            s += 1
+            continue
+        hi = lo = None
+        e = s
+        while e + 1 < n and (e + 1 - s + 1) <= max_scan:
+            nhi, nlo = max(H[s:e + 2]), min(L[s:e + 2])
+            if np.isfinite(a[e + 1]) and a[e + 1] > 0 and (nhi - nlo) <= base_width * a[e + 1]:
+                hi, lo, e = nhi, nlo, e + 1
+            else:
+                break
+        if hi is None:
+            s += 1
+            continue
+        if (e - s + 1) >= base_min_bars:
+            arm_i, side = arm_scan(e, lo, hi)
+            if arm_i:
+                rows.append({"zone_id": zid, "kind": "base", "side": side,
+                             "lo": lo, "hi": hi, "origin_i": s, "arm_i": arm_i})
+                zid += 1
+            s = e + 1
+        else:
+            s = e + 1 if e > s else s + 1
+
+    return pd.DataFrame(rows, columns=["zone_id", "kind", "side", "lo", "hi",
+                                        "origin_i", "arm_i"])
+
+
 def round_number_proximity(df: pd.DataFrame, step: float = 50.0,
                            atr_n: int = 14) -> pd.DataFrame:
     """XAU gravitates to and rejects from round numbers. Both a $50 and a $100 grid."""

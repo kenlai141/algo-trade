@@ -311,3 +311,180 @@ class TestEnvironmentMultiDay:
             _, _, term, _, _ = env.step(1)
         env.reset()  # should wrap to day 0
         assert env.day_idx == 0
+        for _ in range(5):
+            _, _, term, _, _ = env.step(1)
+        env.reset()  # should wrap to day 0
+        assert env.day_idx == 0
+
+
+# ============================================================ Task 5: Training
+
+class TestTraining:
+    """Group C from spec §10: training smoke tests."""
+
+    def _three_day_data(self, n_bars=20, n_feat=8):
+        rng = np.random.default_rng(7)
+        days = [pd.Timestamp(f"2025-06-{d}") for d in [10, 11, 12]]
+        idx = pd.date_range("2025-06-10 06:00", periods=len(days) * n_bars, freq="5min")
+        close = 2700.0 + np.cumsum(rng.standard_normal(len(idx)) * 0.5)
+        bars = pd.DataFrame({
+            "open": close - 0.1,
+            "high": close + 0.4,
+            "low": close - 0.4,
+            "close": close,
+            "volume": 0.0,
+            "trading_day": np.tile(days, n_bars),
+            "bar_from_end": np.tile(np.arange(n_bars - 1, -1, -1), len(days)),
+        }, index=idx)
+        # trading_day must be aligned day-major (all bars for day 0, then day 1, etc.)
+        bars["trading_day"] = np.repeat(days, n_bars)
+        feats = pd.DataFrame(
+            rng.standard_normal((len(idx), n_feat)),
+            index=idx,
+            columns=[f"f{i}" for i in range(n_feat)],
+        )
+        return bars, feats, days
+
+    def test_train_short_run(self):
+        """3 days, 300 PPO steps, no crash, model can predict."""
+        import tempfile
+        from pathlib import Path
+        from alpharesearch.rl.train import train_agent
+
+        bars, feats, days = self._three_day_data()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model = train_agent(
+                bars=bars,
+                features=feats,
+                train_days=days,
+                total_timesteps=300,
+                n_steps=64,
+                batch_size=32,
+                checkpoint_dir=Path(tmpdir),
+            )
+            obs_dim = feats.shape[1] + 3  # features + 3 extras
+            test_obs = np.zeros(obs_dim)
+            action, _ = model.predict(test_obs, deterministic=True)
+            assert int(action) in (0, 1, 2)
+
+    def test_checkpoint_saved(self):
+        """Model zip file exists at checkpoint_dir after training."""
+        import tempfile
+        from pathlib import Path
+        from alpharesearch.rl.train import train_agent
+
+        bars, feats, days = self._three_day_data()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            train_agent(
+                bars=bars, features=feats, train_days=days,
+                total_timesteps=100, n_steps=32, batch_size=16,
+                checkpoint_dir=Path(tmpdir),
+            )
+            ckpt = Path(tmpdir) / "ppo_agent.zip"
+            assert ckpt.exists(), f"Expected {ckpt} to exist"
+
+    def test_deterministic_seed(self):
+        """Two runs with same seed produce same deterministic predictions."""
+        import tempfile
+        from pathlib import Path
+        from alpharesearch.rl.train import train_agent
+
+        bars, feats, days = self._three_day_data()
+        obs_dim = feats.shape[1] + 3
+        test_obs = np.ones(obs_dim) * 0.5
+
+        with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
+            m1 = train_agent(bars, feats, days, total_timesteps=150,
+                             n_steps=32, batch_size=16,
+                             checkpoint_dir=Path(d1), seed=99)
+            m2 = train_agent(bars, feats, days, total_timesteps=150,
+                             n_steps=32, batch_size=16,
+                             checkpoint_dir=Path(d2), seed=99)
+            a1, _ = m1.predict(test_obs, deterministic=True)
+            a2, _ = m2.predict(test_obs, deterministic=True)
+            assert int(a1) == int(a2)
+
+
+# ============================================================ Task 6: Evaluation
+
+class TestEvaluation:
+    """Group D from spec §10: walk-forward orchestration runs all folds."""
+
+    def test_evaluate_agent_returns_metrics(self):
+        """evaluate_agent returns a dict with all required metric keys."""
+        import tempfile
+        from pathlib import Path
+        from alpharesearch.rl.train import train_agent
+        from alpharesearch.rl.evaluate import evaluate_agent
+
+        rng = np.random.default_rng(3)
+        days = [pd.Timestamp(f"2025-06-{d}") for d in [10, 11]]
+        idx = pd.date_range("2025-06-10 06:00", periods=40, freq="5min")
+        close = 2700.0 + np.cumsum(rng.standard_normal(40) * 0.5)
+        bars = pd.DataFrame({
+            "open": close - 0.1, "high": close + 0.4, "low": close - 0.4,
+            "close": close, "volume": 0.0,
+            "trading_day": np.repeat(days, 20),
+            "bar_from_end": np.tile(np.arange(19, -1, -1), 2),
+        }, index=idx)
+        feats = pd.DataFrame(rng.standard_normal((40, 6)), index=idx,
+                             columns=[f"f{i}" for i in range(6)])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model = train_agent(bars, feats, days[:1], total_timesteps=100,
+                                n_steps=32, batch_size=16,
+                                checkpoint_dir=Path(tmpdir))
+            metrics = evaluate_agent(model, bars, feats, days[1:])
+            for key in ("oos_sharpe", "oos_max_dd", "n_trades",
+                        "avg_hold_bars", "win_rate", "total_pnl"):
+                assert key in metrics, f"missing key: {key}"
+
+
+# ============================================================ Task 7: Economic Sanity
+
+class TestEconomicSanity:
+    """Group E: random policy loses approximately cost."""
+
+    def test_random_policy_loses_about_cost(self):
+        """A uniform-random policy over many days should P&L ≈ -(trades * cost)."""
+        from alpharesearch.rl.env import FuturesTradingEnv
+        from alpharesearch.rl.config import COST_PER_SIDE
+
+        rng = np.random.default_rng(123)
+        n_days = 30
+        n_bars = 100  # reduced for test speed
+        idx = pd.date_range("2025-01-06 06:00", periods=n_days * n_bars, freq="5min")
+        close = 2700.0 + np.cumsum(rng.standard_normal(len(idx)) * 0.5)
+        days = list(pd.date_range("2025-01-06", periods=n_days, freq="B"))
+        bars = pd.DataFrame({
+            "open": close - 0.1, "high": close + 0.4, "low": close - 0.4,
+            "close": close, "volume": 0.0,
+            "trading_day": np.repeat(days, n_bars),
+            "bar_from_end": np.tile(np.arange(n_bars - 1, -1, -1), n_days),
+        }, index=idx[:n_days * n_bars])
+        feats = pd.DataFrame(rng.standard_normal((len(bars), 8)), index=bars.index,
+                             columns=[f"f{i}" for i in range(8)])
+
+        env = FuturesTradingEnv(bars=bars, features=feats, trading_days=days,
+                                min_hold=0, flat_buffer=0)
+
+        total_pnl = 0.0
+        total_trades = 0
+        for day_idx in range(len(days)):
+            obs, _ = env.reset(options={"day_idx": day_idx})
+            done = False
+            while not done:
+                action = int(rng.integers(0, 3))
+                obs, reward, term, trunc, info = env.step(action)
+                total_pnl += reward
+                total_trades += info["delta"]
+                done = term or trunc
+
+        cost_paid = total_trades * COST_PER_SIDE
+        # Must have traded
+        assert total_trades > 50, f"Expected many trades, got {total_trades}"
+        # P&L must be negative (no free edge in a random walk)
+        assert total_pnl < 0, f"Random policy should lose money, got {total_pnl:.0f}"
+        # P&L should be approximately -cost_paid (within noise + gross P&L fluctuation)
+        assert abs(total_pnl + cost_paid) < abs(cost_paid) + 5000, (
+            f"P&L {total_pnl:.0f} should ≈ -cost {-cost_paid:.0f}")

@@ -315,6 +315,8 @@ def _report(out: dict) -> None:
     print("ASIA PRIOR-DAY BREAKOUT FADE -> EMA100  (path-aware event study, net of cost)")
     print("=" * 96)
     print(out["headline"].to_string(index=False))
+    print("  note: in the asia/join row, 'ema100_reach_rate' is the 2R continuation-reach "
+          "rate (the join has no EMA100 target), not an EMA100 touch.")
     print("\nper-side (transparency only, not a gate):")
     print(out["per_side"].to_string(index=False))
     v = out["verdict"]

@@ -186,3 +186,19 @@ def test_run_increments_trials_and_returns_tables():
     assert C.TRIALS == before + 3, "run() must increment config.TRIALS once per scored variant"
     assert set(out["headline"].columns) >= {"tag", "n_trades", "ev_net_bps", "ema100_reach_rate"}
     assert set(out["verdict"]) >= {"supported", "fold_sign_consistency", "dsr", "n_trials"}
+
+
+# ------------------------------------------------------------------ integration
+def test_study_runs_on_real_bars(bars):
+    """End-to-end on the cached frame: produces a verdict without crashing, and both the
+    Asia and non-Asia cuts actually trade (guards a silent zero-sample in find_breakouts)."""
+    out = ab.run(bars=bars)
+    assert out["headline"]["n_trades"].iloc[0] > 0, "no Asia trades on the full sample"
+    assert out["headline"]["n_trades"].iloc[1] > 0, "no non-Asia trades (C1 sample is empty)"
+    assert set(out["verdict"]) >= {"supported", "fold_sign_consistency", "dsr"}
+
+
+def test_report_is_printable(bars, capsys):
+    out = ab.run(bars=bars)
+    ab._report(out)
+    assert "ASIA PRIOR-DAY BREAKOUT FADE" in capsys.readouterr().out

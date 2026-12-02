@@ -284,3 +284,35 @@ def run(bars: pd.DataFrame | None = None, cost_mult: float = 1.0) -> dict:
                "dsr": dsr, "n_trials": config.TRIALS}
     return {"headline": headline, "c1_nonasia": s_c1, "c2_join": s_c2, "per_side": per_side,
             "trades": tr_head, "verdict": verdict}
+
+
+def _report(out: dict) -> None:
+    pd.set_option("display.width", 120)
+    print("=" * 96)
+    print("ASIA PRIOR-DAY BREAKOUT FADE -> EMA100  (path-aware event study, net of cost)")
+    print("=" * 96)
+    print(out["headline"].to_string(index=False))
+    print("\nper-side (transparency only, not a gate):")
+    print(out["per_side"].to_string(index=False))
+    v = out["verdict"]
+    print(f"\nVERDICT: supported = {v['supported']}")
+    print(f"  fold EV sign-consistency {v['fold_sign_consistency']} over {v['n_folds']} folds "
+          f"(need >= {config.STABILITY_MIN_SIGN_CONSISTENCY})")
+    print(f"  deflated Sharpe {v['dsr']} at {v['n_trials']} trials")
+    print(f"  C1 non-Asia EV = {out['c1_nonasia']['ev_net_bps']} bps "
+          f"(Asia must exceed this to earn the 'Asia' label)")
+    print(f"  C2 join-the-break EV = {out['c2_join']['ev_net_bps']} bps "
+          f"(fade must exceed this to earn 'reversal')")
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--cost-mult", type=float, default=1.0)
+    a = ap.parse_args()
+    _report(run(cost_mult=a.cost_mult))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -172,3 +172,23 @@ def walk_fade_trades(bars: pd.DataFrame, breakouts: pd.DataFrame, *,
     cols = ["brk_i", "entry_i", "side", "entry_px", "stop_px", "exit_i", "exit_px",
             "exit_reason", "ret_net", "r_multiple", "dist_ema_entry"]
     return pd.DataFrame(trades, columns=cols)
+
+
+def summarize(trades: pd.DataFrame, *, tag: str) -> dict:
+    """Headline row: EV net of cost, hit-rate, EMA100-reach rate (the mechanism statistic),
+    and mean entry distance to EMA100 (the §7 caveat guard). Empty -> n_trades=0, NaNs."""
+    n = int(len(trades))
+    if n == 0:
+        return {"tag": tag, "n_trades": 0, "ev_net_bps": np.nan, "hit_rate": np.nan,
+                "avg_r_multiple": np.nan, "ema100_reach_rate": np.nan,
+                "mean_dist_to_ema100_at_entry": np.nan}
+    tgt = (trades["exit_reason"] == "target")
+    return {
+        "tag": tag,
+        "n_trades": n,
+        "ev_net_bps": round(float(trades["ret_net"].mean()) * 1e4, 2),
+        "hit_rate": round(float(tgt.mean()), 3),
+        "avg_r_multiple": round(float(trades["r_multiple"].mean()), 3),
+        "ema100_reach_rate": round(float(tgt.mean()), 3),
+        "mean_dist_to_ema100_at_entry": round(float(trades["dist_ema_entry"].abs().mean()), 3),
+    }

@@ -139,3 +139,26 @@ def test_walk_join_is_sign_flip_of_fade():
     assert set(f["side"]).issubset({-1.0, 1.0})
     j = ab.walk_fade_trades(bars, bk.assign(side=-bk["side"]), direction="fade")
     assert np.allclose(f["side"].to_numpy(), -j["side"].to_numpy())
+
+
+# ------------------------------------------------------------------ summary
+def test_summarize_columns_and_math():
+    tr = pd.DataFrame({"ret_net": [0.001, -0.0005, 0.0002],
+                       "r_multiple": [1.2, -1.0, 0.4],
+                       "exit_reason": ["target", "stop", "target"],
+                       "dist_ema_entry": [2.0, 1.5, 3.0], "side": [-1, -1, 1]})
+    s = ab.summarize(tr, tag="asia/fade")
+    assert s["tag"] == "asia/fade"
+    assert s["n_trades"] == 3
+    assert np.isclose(s["ev_net_bps"], round(float(tr["ret_net"].mean()) * 1e4, 2))
+    assert s["hit_rate"] == round(2 / 3, 3)                 # 2 targets / 3 trades
+    assert s["ema100_reach_rate"] == round(2 / 3, 3)
+    assert np.isclose(s["mean_dist_to_ema100_at_entry"],
+                      round(float(tr["dist_ema_entry"].abs().mean()), 3))
+
+
+def test_summarize_empty_is_nan_not_crash():
+    empty = pd.DataFrame(columns=["ret_net", "r_multiple", "exit_reason",
+                                  "dist_ema_entry", "side"])
+    s = ab.summarize(empty, tag="x")
+    assert s["n_trades"] == 0 and np.isnan(s["ev_net_bps"])

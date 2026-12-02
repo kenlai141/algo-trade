@@ -104,3 +104,71 @@ def find_breakouts(bars: pd.DataFrame, session: str = "asia") -> pd.DataFrame:
                 seen.add(key)
                 rows.append({"day": day[i], "brk_i": i, "side": +1, "stop_px": l[i]})
     return pd.DataFrame(rows, columns=["day", "brk_i", "side", "stop_px"])
+
+
+def walk_fade_trades(bars: pd.DataFrame, breakouts: pd.DataFrame, *,
+                     direction: str = "fade", cost_mult: float = 1.0) -> pd.DataFrame:
+    """Resolve each trigger to one path-aware round trip. `direction` is documentary
+    ('fade' is the hypothesis; the C2 inversion is fed in as flipped-side breakouts, so the
+    walk rule is identical). Worst-case: the stop is checked before the target on every bar,
+    so a bar spanning both books the loss. Entry at open[t+1]; never cross the day boundary;
+    forced flat inside config.FLAT_BUFFER_BARS / at the last bar.
+
+    Trade columns: brk_i, entry_i, side, entry_px, stop_px, exit_i, exit_px, exit_reason,
+    ret_net, r_multiple, dist_ema_entry (ATR units, target-direction signed)."""
+    if direction not in ("fade", "join"):
+        raise ValueError("direction must be 'fade' or 'join'")
+    b = bars
+    n = len(b)
+    o, h, l, c = (b[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+    ema = b["ema100"].to_numpy(float)
+    bfe = b["bar_from_end"].to_numpy()
+    day = b["trading_day"].to_numpy()
+    atr = M.atr(b, 14).to_numpy(float)
+    cps = config.COST_PER_SIDE * cost_mult
+
+    trades = []
+    for r in breakouts.itertuples():
+        side = float(r.side) if direction == "fade" else -float(r.side)
+        bi = int(r.brk_i)
+        ei = bi + 1
+        if ei >= n or day[ei] != day[bi] or bfe[ei] < config.FLAT_BUFFER_BARS:
+            continue                       # entry would cross the day or violate the flat rule
+        fill = o[ei]
+        stop = float(r.stop_px)
+        if not np.isfinite(fill) or not np.isfinite(stop) or fill == stop:
+            continue
+        exit_i = exit_px = reason = None
+        for j in range(ei, n):
+            if day[j] != day[ei]:          # never carry past the trading day
+                exit_i, exit_px, reason = j - 1, c[j - 1], "eod"
+                break
+            if side > 0:
+                if l[j] <= stop:
+                    exit_i, exit_px, reason = j, min(stop, o[j]), "stop"
+                elif h[j] >= ema[j]:
+                    exit_i, exit_px, reason = j, float(ema[j]), "target"
+            else:
+                if h[j] >= stop:
+                    exit_i, exit_px, reason = j, max(stop, o[j]), "stop"
+                elif l[j] <= ema[j]:
+                    exit_i, exit_px, reason = j, float(ema[j]), "target"
+            if exit_i is not None:
+                break
+            if bfe[j] < config.FLAT_BUFFER_BARS or bfe[j] == 0:
+                exit_i, exit_px, reason = j, c[j], "flat_close"
+                break
+        if exit_i is None:
+            exit_i, exit_px, reason = n - 1, c[n - 1], "eod"
+        gross = side * float(np.log(exit_px / fill))
+        cost = cps / fill + cps / exit_px
+        risk = abs(fill - stop)
+        r_mult = (side * (exit_px - fill) - 2 * cps) / risk if risk > 0 else np.nan
+        da = (ema[ei] - fill) / atr[ei] if np.isfinite(atr[ei]) and atr[ei] > 0 else np.nan
+        trades.append({"brk_i": bi, "entry_i": ei, "side": side, "entry_px": fill,
+                       "stop_px": stop, "exit_i": exit_i, "exit_px": float(exit_px),
+                       "exit_reason": reason, "ret_net": gross - cost, "r_multiple": r_mult,
+                       "dist_ema_entry": da})
+    cols = ["brk_i", "entry_i", "side", "entry_px", "stop_px", "exit_i", "exit_px",
+            "exit_reason", "ret_net", "r_multiple", "dist_ema_entry"]
+    return pd.DataFrame(trades, columns=cols)

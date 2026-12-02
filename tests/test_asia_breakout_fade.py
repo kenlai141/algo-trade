@@ -86,3 +86,56 @@ def test_find_breakouts_ignores_non_asia_and_second_break():
     assert len(bk) == 1                              # only the FIRST per side per day
     bk_all = ab.find_breakouts(bars, session="all")
     assert len(bk_all) >= 1                          # "all" relaxes the session filter
+
+
+# ------------------------------------------------------------------ walker
+def test_walk_entry_uses_next_bar_open():
+    bars = ab.add_prev_day_levels(_synthetic_bars())
+    bars = ab.add_ema100(bars)
+    bk = ab.find_breakouts(bars)
+    tr = ab.walk_fade_trades(bars, bk)
+    brk = int(bk.iloc[0]["brk_i"])
+    assert np.isclose(tr.iloc[0]["entry_px"], bars["open"].iloc[brk + 1])   # open[t+1]
+
+
+def test_walk_stop_before_target_on_spanning_bar():
+    """A bar whose low pierces the stop AND whose high reaches EMA100 books the STOP."""
+    bars = ab.add_prev_day_levels(_synthetic_bars())
+    bars = ab.add_ema100(bars)
+    bk = ab.find_breakouts(bars)
+    j = int(bk.iloc[0]["brk_i"]) + 1
+    bars.iloc[j, bars.columns.get_loc("high")] = 10_000.0   # up through any target/stop
+    bars.iloc[j, bars.columns.get_loc("low")] = 1.0         # down through the stop
+    tr = ab.walk_fade_trades(bars, bk)
+    assert tr.iloc[0]["exit_reason"] == "stop"
+
+
+def test_walk_short_target_is_ema100_touch():
+    bars = ab.add_prev_day_levels(_synthetic_bars())
+    bars["ema100"] = 108.0                                     # flat anchor below the ~112 break
+    bk = ab.find_breakouts(bars)
+    tr = ab.walk_fade_trades(bars, bk)
+    tgt = tr[tr["exit_reason"] == "target"]
+    assert len(tgt) >= 1
+    assert np.isclose(tgt.iloc[0]["exit_px"], 108.0)
+
+
+def test_walk_no_trade_when_next_bar_crosses_day_or_flat():
+    bars = ab.add_prev_day_levels(_synthetic_bars())
+    bars = ab.add_ema100(bars)
+    bk = ab.find_breakouts(bars)
+    bk2 = bk.copy()
+    bk2["brk_i"] = 99     # last bar of day 1 -> t+1 crosses into day 2
+    bk2["stop_px"] = bars["high"].iloc[99]
+    tr = ab.walk_fade_trades(bars, bk2)
+    assert len(tr) == 0
+
+
+def test_walk_join_is_sign_flip_of_fade():
+    bars = ab.add_prev_day_levels(_synthetic_bars())
+    bars = ab.add_ema100(bars)
+    bk = ab.find_breakouts(bars)
+    f = ab.walk_fade_trades(bars, bk, direction="fade")
+    assert set(f["side"]).issubset({-1.0, 1.0})
+    j = ab.walk_fade_trades(bars, bk.assign(side=-bk["side"]), direction="fade")
+    assert np.allclose(f["side"].to_numpy(), -j["side"].to_numpy())

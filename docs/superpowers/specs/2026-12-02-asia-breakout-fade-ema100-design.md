@@ -162,11 +162,10 @@ no position sizing or volatility targeting; no `K`/horizon/EMA-span grid (the ru
 the hypothesis — any relaxation becomes a new logged variant, not a silent swap); no HMM or
 `regime.py` gating; no capacity/crowding study; no PnL equity report.
 
-## 11. Open questions for your review
+## 11. Resolved decisions
 
-1. **Strict vs weak break:** trigger uses strict `close > prev_high` / `< prev_low` (a close
-   exactly *on* the level is not a break). Confirm, or use `>=`.
-2. **Combined headline vs per-side:** §4 reports both sides together *and* split. Should the
-   §6 verdict be judged on the **combined** book (more power, fewer trades to defend) or must
-   **each side independently** clear the bar (stricter, protects against one direction carrying
-   the whole result)?
+1. **Strict break:** trigger requires `close > prev_high` / `close < prev_low` (strict). A bar
+   closing exactly *on* the level is **not** a break.
+2. **Verdict basis:** the §6 bar is judged on the **combined long+short book** (plus both
+   controls). Per-side tables are still reported in §4 for transparency, but neither side must
+   clear the bar independently.

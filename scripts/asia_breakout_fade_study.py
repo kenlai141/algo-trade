@@ -30,6 +30,9 @@ from alpharesearch import evaluation as E  # noqa: E402
 from alpharesearch import market_structure as M  # noqa: E402
 
 EMA_SPAN = 100
+# Continuation multiple for the C2 join control, derived from the config order defaults
+# (ORDER_TARGET_ATR / ORDER_STOP_ATR = 2R), not a fresh magic number.
+JOIN_RR = config.ORDER_TARGET_ATR / config.ORDER_STOP_ATR
 
 
 def load_frames() -> pd.DataFrame:
@@ -108,11 +111,19 @@ def find_breakouts(bars: pd.DataFrame, session: str = "asia") -> pd.DataFrame:
 
 def walk_fade_trades(bars: pd.DataFrame, breakouts: pd.DataFrame, *,
                      direction: str = "fade", cost_mult: float = 1.0) -> pd.DataFrame:
-    """Resolve each trigger to one path-aware round trip. `direction` is documentary
-    ('fade' is the hypothesis; the C2 inversion is fed in as flipped-side breakouts, so the
-    walk rule is identical). Worst-case: the stop is checked before the target on every bar,
-    so a bar spanning both books the loss. Entry at open[t+1]; never cross the day boundary;
-    forced flat inside config.FLAT_BUFFER_BARS / at the last bar.
+    """Resolve each trigger to one path-aware round trip.
+
+    direction='fade' is the hypothesis: enter against the break, stop at the breakout bar's
+    extreme (that extreme invalidates a reversal), target the dynamic EMA100 touch.
+    direction='join' is the C2 control: enter WITH the break, stop at the *opposite* breakout
+    bar extreme (the bar's low for a join-long of an up-break), and target a symmetric 2R
+    continuation. Giving the join its own mirrored geometry (not the fade's stop) is essential:
+    a bare side-flip on fade geometry leaves the stop on the profit side and instant-stops every
+    trade, so the control would test nothing.
+
+    Worst-case: the stop is checked before the target on every bar, so a bar spanning both books
+    the loss. Entry at open[t+1]; never cross the day boundary; forced flat inside
+    config.FLAT_BUFFER_BARS / at the last bar.
 
     Trade columns: brk_i, entry_i, side, entry_px, stop_px, exit_i, exit_px, exit_reason,
     ret_net, r_multiple, dist_ema_entry (ATR units, target-direction signed)."""
@@ -129,15 +140,22 @@ def walk_fade_trades(bars: pd.DataFrame, breakouts: pd.DataFrame, *,
 
     trades = []
     for r in breakouts.itertuples():
-        side = float(r.side) if direction == "fade" else -float(r.side)
         bi = int(r.brk_i)
+        fade_side = float(r.side)
+        if direction == "fade":
+            side, tgt_ema = fade_side, True
+            stop = float(r.stop_px)                    # breakout bar extreme invalidates the fade
+        else:                                          # join: mirror direction AND geometry
+            side, tgt_ema = -fade_side, False
+            stop = l[bi] if side > 0 else h[bi]        # opposite extreme invalidates continuation
         ei = bi + 1
         if ei >= n or day[ei] != day[bi] or bfe[ei] < config.FLAT_BUFFER_BARS:
             continue                       # entry would cross the day or violate the flat rule
         fill = o[ei]
-        stop = float(r.stop_px)
         if not np.isfinite(fill) or not np.isfinite(stop) or fill == stop:
             continue
+        risk = abs(fill - stop)
+        rr_target = fill + side * JOIN_RR * risk       # fixed continuation target (join only)
         exit_i = exit_px = reason = None
         for j in range(ei, n):
             if day[j] != day[ei]:          # never carry past the trading day
@@ -146,13 +164,13 @@ def walk_fade_trades(bars: pd.DataFrame, breakouts: pd.DataFrame, *,
             if side > 0:
                 if l[j] <= stop:
                     exit_i, exit_px, reason = j, min(stop, o[j]), "stop"
-                elif h[j] >= ema[j]:
-                    exit_i, exit_px, reason = j, float(ema[j]), "target"
+                elif h[j] >= (ema[j] if tgt_ema else rr_target):
+                    exit_i, exit_px, reason = j, float(ema[j]) if tgt_ema else rr_target, "target"
             else:
                 if h[j] >= stop:
                     exit_i, exit_px, reason = j, max(stop, o[j]), "stop"
-                elif l[j] <= ema[j]:
-                    exit_i, exit_px, reason = j, float(ema[j]), "target"
+                elif l[j] <= (ema[j] if tgt_ema else rr_target):
+                    exit_i, exit_px, reason = j, float(ema[j]) if tgt_ema else rr_target, "target"
             if exit_i is not None:
                 break
             if bfe[j] < config.FLAT_BUFFER_BARS or bfe[j] == 0:
@@ -162,7 +180,6 @@ def walk_fade_trades(bars: pd.DataFrame, breakouts: pd.DataFrame, *,
             exit_i, exit_px, reason = n - 1, c[n - 1], "eod"
         gross = side * float(np.log(exit_px / fill))
         cost = cps / fill + cps / exit_px
-        risk = abs(fill - stop)
         r_mult = (side * (exit_px - fill) - 2 * cps) / risk if risk > 0 else np.nan
         da = (ema[ei] - fill) / atr[ei] if np.isfinite(atr[ei]) and atr[ei] > 0 else np.nan
         trades.append({"brk_i": bi, "entry_i": ei, "side": side, "entry_px": fill,
@@ -235,20 +252,20 @@ def deflated_strategy_sharpe(trades: pd.DataFrame) -> dict:
 
 
 def _fade_variant(bars, *, session, direction, cost_mult, count=True):
-    """Trigger -> walk -> summarize one scored variant. The C2 join inversion is expressed by
-    flipping the trigger side and keeping the (identical) walk rule, so fade/join share code."""
+    """Trigger -> walk -> summarize one scored variant. `direction` ('fade'/'join') selects
+    the geometry inside walk_fade_trades, so the C2 join is a real mirrored trade, not a
+    side-flip on the fade's stop."""
     bk = find_breakouts(bars, session=session)
-    if direction == "join" and len(bk):
-        bk = bk.assign(side=-bk["side"])
-    tr = walk_fade_trades(bars, bk, direction="fade", cost_mult=cost_mult)
+    tr = walk_fade_trades(bars, bk, direction=direction, cost_mult=cost_mult)
     if count:
         config.TRIALS += 1
     return tr, summarize(tr, tag=f"{session}/{direction}")
 
 
 def run(bars: pd.DataFrame | None = None, cost_mult: float = 1.0) -> dict:
-    """Headline (Asia fade) + C1 (non-Asia fade) + C2 (Asia join), walk-forward sign
-    consistency and a Deflated Sharpe, and the §6 all-clauses verdict on the combined book."""
+    """Headline (Asia fade) + C1 (non-Asia fade) + C2 (Asia join), a cost-stressed headline
+    pass, walk-forward sign consistency and a Deflated Sharpe, and the §6 all-clauses verdict
+    on the combined book."""
     if bars is None:
         bars = add_ema100(add_prev_day_levels(load_frames()))
     elif "prev_high" not in bars.columns or "ema100" not in bars.columns:
@@ -257,6 +274,9 @@ def run(bars: pd.DataFrame | None = None, cost_mult: float = 1.0) -> dict:
     tr_head, s_head = _fade_variant(bars, session="asia", direction="fade", cost_mult=cost_mult)
     tr_c1, s_c1 = _fade_variant(bars, session="nonasia", direction="fade", cost_mult=cost_mult)
     tr_c2, s_c2 = _fade_variant(bars, session="asia", direction="join", cost_mult=cost_mult)
+    # §6.1 cost stress: the headline must survive 2x costs (scored, not counted as a new trial)
+    _, s_h2 = _fade_variant(bars, session="asia", direction="fade",
+                            cost_mult=cost_mult * config.COST_STRESS_MULT, count=False)
 
     headline = pd.DataFrame([s_head, s_c1, s_c2])
     if len(tr_head):
@@ -269,19 +289,22 @@ def run(bars: pd.DataFrame | None = None, cost_mult: float = 1.0) -> dict:
     wfrac, wfolds = fold_sign_consistency(bars, tr_head)
     dsr = deflated_strategy_sharpe(tr_head)
 
-    def _gt(a, b):          # a materially beats b, treating a NaN/empty b as "no obstacle"
-        return (b != b) or ((a if a == a else float("-inf")) > b)
+    def _gt(a, b):          # a must beat a REAL control b; NaN/empty b (or a) fails the clause
+        return (a == a) and (b == b) and (a > b)
 
     passed = bool(
         s_head["n_trades"] > 0
+        and s_c1["n_trades"] > 0            # controls must actually exist to gate a claim
+        and s_c2["n_trades"] > 0
         and (s_head["ev_net_bps"] == s_head["ev_net_bps"] and s_head["ev_net_bps"] > 0)
+        and (s_h2["ev_net_bps"] == s_h2["ev_net_bps"] and s_h2["ev_net_bps"] > 0)  # §6.1 stress
         and _gt(s_head["ev_net_bps"], s_c1["ev_net_bps"])
         and _gt(s_head["ev_net_bps"], s_c2["ev_net_bps"])
         and (wfrac == wfrac and wfrac >= config.STABILITY_MIN_SIGN_CONSISTENCY)
         and (dsr["dsr"] == dsr["dsr"] and dsr["dsr"] > 0.5)
     )
     verdict = {"supported": passed, "fold_sign_consistency": wfrac, "n_folds": wfolds,
-               "dsr": dsr, "n_trials": config.TRIALS}
+               "dsr": dsr, "ev_stressed_bps": s_h2["ev_net_bps"], "n_trials": config.TRIALS}
     return {"headline": headline, "c1_nonasia": s_c1, "c2_join": s_c2, "per_side": per_side,
             "trades": tr_head, "verdict": verdict}
 
@@ -299,6 +322,8 @@ def _report(out: dict) -> None:
     print(f"  fold EV sign-consistency {v['fold_sign_consistency']} over {v['n_folds']} folds "
           f"(need >= {config.STABILITY_MIN_SIGN_CONSISTENCY})")
     print(f"  deflated Sharpe {v['dsr']} at {v['n_trials']} trials")
+    print(f"  cost-stressed ({config.COST_STRESS_MULT}x) headline EV = {v['ev_stressed_bps']} bps "
+          f"(must stay > 0)")
     print(f"  C1 non-Asia EV = {out['c1_nonasia']['ev_net_bps']} bps "
           f"(Asia must exceed this to earn the 'Asia' label)")
     print(f"  C2 join-the-break EV = {out['c2_join']['ev_net_bps']} bps "

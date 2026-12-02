@@ -137,8 +137,24 @@ def test_walk_join_is_sign_flip_of_fade():
     bk = ab.find_breakouts(bars)
     f = ab.walk_fade_trades(bars, bk, direction="fade")
     assert set(f["side"]).issubset({-1.0, 1.0})
-    j = ab.walk_fade_trades(bars, bk.assign(side=-bk["side"]), direction="fade")
-    assert np.allclose(f["side"].to_numpy(), -j["side"].to_numpy())
+    j = ab.walk_fade_trades(bars, bk, direction="join")
+    assert np.allclose(f["side"].to_numpy(), -j["side"].to_numpy())   # opposite direction
+
+
+def test_join_uses_opposite_extreme_not_fade_stop():
+    """The join must be non-degenerate: its stop sits on the OPPOSITE breakout extreme
+    (a bare side-flip on the fade's stop would instant-stop every join trade)."""
+    bars = ab.add_prev_day_levels(_synthetic_bars())
+    bars = ab.add_ema100(bars)
+    bk = ab.find_breakouts(bars)
+    bi = int(bk.iloc[0]["brk_i"])
+    up_break = int(bk.iloc[0]["side"]) == -1        # fade short -> join long
+    j = ab.walk_fade_trades(bars, bk, direction="join")
+    f = ab.walk_fade_trades(bars, bk, direction="fade")
+    # join-long stop = the bar's LOW; fade-short stop = the bar's HIGH (they must differ)
+    expected = bars["low"].iloc[bi] if up_break else bars["high"].iloc[bi]
+    assert np.isclose(j.iloc[0]["stop_px"], expected)
+    assert not np.isclose(j.iloc[0]["stop_px"], f.iloc[0]["stop_px"])
 
 
 # ------------------------------------------------------------------ summary

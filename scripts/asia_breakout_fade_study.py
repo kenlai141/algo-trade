@@ -61,3 +61,46 @@ def add_ema100(bars: pd.DataFrame, span: int = EMA_SPAN) -> pd.DataFrame:
     out = bars.copy()
     out["ema100"] = out["close"].ewm(span=span, adjust=False).mean()
     return out
+
+
+def find_breakouts(bars: pd.DataFrame, session: str = "asia") -> pd.DataFrame:
+    """One row per first Asia close-per-side-per-day strictly beyond the prior day's level.
+
+    side is the FADE direction: -1 (short) after an up-break of prev_high,
+    +1 (long) after a down-break of prev_low. Requires the prior level and a populated
+    EMA100 (warm-up guard) and that the breakout bar is not already inside the flat window.
+
+    Columns: day, brk_i (positional breakout bar), side (+/-1), stop_px (breakout extreme).
+    """
+    b = bars
+    n = len(b)
+    day = b["trading_day"].to_numpy()
+    sess = b["session"].astype(str).to_numpy()
+    h, l, c = b["high"].to_numpy(float), b["low"].to_numpy(float), b["close"].to_numpy(float)
+    ph, pl = b["prev_high"].to_numpy(float), b["prev_low"].to_numpy(float)
+    ema = b["ema100"].to_numpy(float)
+    bfe = b["bar_from_end"].to_numpy()
+    if session == "all":
+        in_sess = np.ones(n, dtype=bool)
+    elif session == "nonasia":
+        in_sess = (sess != "asia") & (sess != "nan")
+    else:
+        in_sess = sess == session
+    live = in_sess & np.isfinite(ph) & np.isfinite(pl) & np.isfinite(ema) \
+        & (bfe >= config.FLAT_BUFFER_BARS)
+
+    rows, seen = [], set()
+    for i in range(n):
+        if not live[i]:
+            continue
+        if c[i] > ph[i]:                                   # strict up-break -> fade short
+            key = (day[i], -1)
+            if key not in seen:
+                seen.add(key)
+                rows.append({"day": day[i], "brk_i": i, "side": -1, "stop_px": h[i]})
+        elif c[i] < pl[i]:                                 # strict down-break -> fade long
+            key = (day[i], +1)
+            if key not in seen:
+                seen.add(key)
+                rows.append({"day": day[i], "brk_i": i, "side": +1, "stop_px": l[i]})
+    return pd.DataFrame(rows, columns=["day", "brk_i", "side", "stop_px"])

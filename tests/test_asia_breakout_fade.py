@@ -44,3 +44,45 @@ def test_ema100_matches_manual(small):
     out = ab.add_ema100(small, span=100)
     man = small["close"].ewm(span=100, adjust=False).mean()
     assert np.allclose(out["ema100"].to_numpy(), man.to_numpy())
+
+
+# ------------------------------------------------------------------ breakouts
+def _synthetic_bars():
+    """Two trading days, deterministic. Day 1 range [100,110]; day 2 pushes an Asia bar
+    to close at 112 (above prior high 110) -> up-break; never breaks the prior low."""
+    idx = pd.date_range("2026-01-05 08:00", periods=200, freq="5min")
+    close = np.full(200, 105.0); high = np.full(200, 106.0); low = np.full(200, 104.0)
+    close[10] = 110.0; high[10] = 110.0          # day-1 high
+    close[50] = 100.0; low[50] = 100.0           # day-1 low
+    close[120] = 112.0; high[120] = 112.5        # day-2 up-break close > 110
+    df = pd.DataFrame({"open": close, "high": high, "low": low, "close": close}, index=idx)
+    df["trading_day"] = [idx[0].date()] * 100 + [idx[-1].date()] * 100   # 100 bars/day
+    df["session"] = (["asia"] * 40 + ["london_am"] * 60) * 2
+    df["bar_of_day"] = list(range(100)) * 2
+    df["bars_in_day"] = 100
+    df["bar_from_end"] = 99 - df["bar_of_day"]
+    return df
+
+
+def test_find_breakouts_first_per_side_and_strict():
+    bars = ab.add_prev_day_levels(_synthetic_bars())
+    bars = ab.add_ema100(bars)
+    bk = ab.find_breakouts(bars, session="asia")
+    up = bk[bk["side"] == -1]      # fade short of the up-break
+    assert len(up) == 1
+    brk_i = int(up.iloc[0]["brk_i"])
+    assert brk_i == 120                                   # absolute positional index
+    assert bars["close"].iloc[brk_i] > bars["prev_high"].iloc[brk_i]
+    assert len(bk[bk["side"] == +1]) == 0                 # no down-break in this sample
+
+
+def test_find_breakouts_ignores_non_asia_and_second_break():
+    bars = ab.add_prev_day_levels(_synthetic_bars())
+    bars = ab.add_ema100(bars)
+    # add a second same-day up-break during Asia (later bar)
+    bars.iloc[130, bars.columns.get_loc("close")] = 113.0
+    bars.iloc[130, bars.columns.get_loc("high")] = 113.0
+    bk = ab.find_breakouts(bars, session="asia")
+    assert len(bk) == 1                              # only the FIRST per side per day
+    bk_all = ab.find_breakouts(bars, session="all")
+    assert len(bk_all) >= 1                          # "all" relaxes the session filter

@@ -162,3 +162,27 @@ def test_summarize_empty_is_nan_not_crash():
                                   "dist_ema_entry", "side"])
     s = ab.summarize(empty, tag="x")
     assert s["n_trades"] == 0 and np.isnan(s["ev_net_bps"])
+
+
+# ------------------------------------------------------------------ controls / run
+def test_fold_sign_consistency_handles_too_few_days():
+    bars = ab.add_ema100(ab.add_prev_day_levels(_synthetic_bars()))
+    tr = pd.DataFrame({"ret_net": [0.001, 0.002], "entry_i": [10, 60]})
+    frac, folds = ab.fold_sign_consistency(bars, tr)   # 2 days -> no folds, no crash
+    assert folds == 0 and np.isnan(frac)
+
+
+def test_fold_sign_consistency_empty_trades():
+    bars = ab.add_ema100(ab.add_prev_day_levels(_synthetic_bars()))
+    frac, folds = ab.fold_sign_consistency(bars, pd.DataFrame(columns=["ret_net", "entry_i"]))
+    assert folds == 0 and np.isnan(frac)
+
+
+def test_run_increments_trials_and_returns_tables():
+    from alpharesearch import config as C
+    before = C.TRIALS
+    out = ab.run(bars=ab.add_ema100(ab.add_prev_day_levels(_synthetic_bars())))
+    assert set(out) >= {"headline", "c1_nonasia", "c2_join", "per_side", "trades", "verdict"}
+    assert C.TRIALS == before + 3, "run() must increment config.TRIALS once per scored variant"
+    assert set(out["headline"].columns) >= {"tag", "n_trades", "ev_net_bps", "ema100_reach_rate"}
+    assert set(out["verdict"]) >= {"supported", "fold_sign_consistency", "dsr", "n_trials"}

@@ -192,3 +192,95 @@ def summarize(trades: pd.DataFrame, *, tag: str) -> dict:
         "ema100_reach_rate": round(float(tgt.mean()), 3),
         "mean_dist_to_ema100_at_entry": round(float(trades["dist_ema_entry"].abs().mean()), 3),
     }
+
+
+def fold_sign_consistency(bars: pd.DataFrame, trades: pd.DataFrame) -> tuple[float, int]:
+    """Share of purged walk-forward folds whose EV keeps the full-sample sign. Trades are
+    mapped to their entry-day; folds with too few trades (or a sample too short to split)
+    are skipped and never dilute the count."""
+    if trades.empty:
+        return np.nan, 0
+    day = bars["trading_day"].to_numpy()
+    tday = pd.Series([day[int(i)] for i in trades["entry_i"]])
+    overall = np.sign(float(trades["ret_net"].mean()))
+    agree = folds = 0
+    try:
+        it = E.purged_walk_forward(bars["trading_day"])
+        for f in it:
+            fold_days = set(pd.Series(day)[f["test_pos"]])
+            seg = trades[tday.isin(fold_days).to_numpy()]["ret_net"]
+            if len(seg) < 5:
+                continue
+            folds += 1
+            if overall != 0 and np.sign(float(seg.mean())) == overall:
+                agree += 1
+    except ValueError:
+        return np.nan, 0        # not enough trading days to build any fold
+    return (round(agree / folds, 3) if folds else np.nan), folds
+
+
+def deflated_strategy_sharpe(trades: pd.DataFrame) -> dict:
+    """Deflated Sharpe of the per-trade net-return stream at the honest config.TRIALS. The
+    book is sparse events, so the trade-level (not per-bar) SR is the honest deflation unit."""
+    if trades.empty or len(trades) < 20:
+        return {"sharpe_trade": np.nan, "dsr": np.nan, "n_trials": config.TRIALS}
+    r = trades["ret_net"].to_numpy(float)
+    sd = float(r.std())
+    if sd == 0:
+        return {"sharpe_trade": np.nan, "dsr": np.nan, "n_trials": config.TRIALS}
+    sr = float(r.mean()) / sd
+    return {"sharpe_trade": round(sr, 4),
+            "dsr": round(E.deflated_sharpe(sr, len(r), max(config.TRIALS, 1)), 4),
+            "n_trials": config.TRIALS}
+
+
+def _fade_variant(bars, *, session, direction, cost_mult, count=True):
+    """Trigger -> walk -> summarize one scored variant. The C2 join inversion is expressed by
+    flipping the trigger side and keeping the (identical) walk rule, so fade/join share code."""
+    bk = find_breakouts(bars, session=session)
+    if direction == "join" and len(bk):
+        bk = bk.assign(side=-bk["side"])
+    tr = walk_fade_trades(bars, bk, direction="fade", cost_mult=cost_mult)
+    if count:
+        config.TRIALS += 1
+    return tr, summarize(tr, tag=f"{session}/{direction}")
+
+
+def run(bars: pd.DataFrame | None = None, cost_mult: float = 1.0) -> dict:
+    """Headline (Asia fade) + C1 (non-Asia fade) + C2 (Asia join), walk-forward sign
+    consistency and a Deflated Sharpe, and the §6 all-clauses verdict on the combined book."""
+    if bars is None:
+        bars = add_ema100(add_prev_day_levels(load_frames()))
+    elif "prev_high" not in bars.columns or "ema100" not in bars.columns:
+        bars = add_ema100(add_prev_day_levels(bars))
+
+    tr_head, s_head = _fade_variant(bars, session="asia", direction="fade", cost_mult=cost_mult)
+    tr_c1, s_c1 = _fade_variant(bars, session="nonasia", direction="fade", cost_mult=cost_mult)
+    tr_c2, s_c2 = _fade_variant(bars, session="asia", direction="join", cost_mult=cost_mult)
+
+    headline = pd.DataFrame([s_head, s_c1, s_c2])
+    if len(tr_head):
+        per_side = pd.DataFrame([
+            summarize(tr_head[tr_head["side"] == s],
+                      tag=f"asia/fade/{'short' if s < 0 else 'long'}") for s in (-1, 1)])
+    else:
+        per_side = pd.DataFrame([s_head])
+
+    wfrac, wfolds = fold_sign_consistency(bars, tr_head)
+    dsr = deflated_strategy_sharpe(tr_head)
+
+    def _gt(a, b):          # a materially beats b, treating a NaN/empty b as "no obstacle"
+        return (b != b) or ((a if a == a else float("-inf")) > b)
+
+    passed = bool(
+        s_head["n_trades"] > 0
+        and (s_head["ev_net_bps"] == s_head["ev_net_bps"] and s_head["ev_net_bps"] > 0)
+        and _gt(s_head["ev_net_bps"], s_c1["ev_net_bps"])
+        and _gt(s_head["ev_net_bps"], s_c2["ev_net_bps"])
+        and (wfrac == wfrac and wfrac >= config.STABILITY_MIN_SIGN_CONSISTENCY)
+        and (dsr["dsr"] == dsr["dsr"] and dsr["dsr"] > 0.5)
+    )
+    verdict = {"supported": passed, "fold_sign_consistency": wfrac, "n_folds": wfolds,
+               "dsr": dsr, "n_trials": config.TRIALS}
+    return {"headline": headline, "c1_nonasia": s_c1, "c2_join": s_c2, "per_side": per_side,
+            "trades": tr_head, "verdict": verdict}

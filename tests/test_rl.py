@@ -117,7 +117,7 @@ class TestEnvironment:
         assert np.isclose(r0, -COST_PER_SIDE)  # 0 * d_price - 1 * COST_PER_SIDE
         # Step 1: hold long (n=1, d_price = 102-101 = 1.0, no cost)
         _, r1, _, _, _ = env.step(2)
-        expected_r1 = 1 * (102.0 - 101.0) * CONTRACT_SIZE  # +100 USD
+        expected_r1 = 1 * (102.0 - 101.0) * CONTRACT_SIZE  # +CONTRACT_SIZE USD
         assert np.isclose(r1, expected_r1)
 
     def test_cost_charged_on_change_only(self):
@@ -168,7 +168,7 @@ class TestEnvironment:
         env.step(2)   # hold long (n=+1, d_price = 101-101 = 0)
         env.bars_held = 0  # bypass min_hold
         _, r_flip, _, _, info = env.step(0)  # flip to short
-        # gross: +1 * (101-101) * 100 = 0; cost: 2 * COST_PER_SIDE
+        # gross: +1 * (101-101) * CONTRACT_SIZE = 0; cost: 2 * COST_PER_SIDE
         assert np.isclose(r_flip, -2 * COST_PER_SIDE)
 
     def test_equity_starts_at_zero(self):
@@ -683,13 +683,13 @@ class TestRiskAndReward:
         assert env.n == 1
         assert info.get("stopped") is False
         from alpharesearch.rl.config import CONTRACT_SIZE, UNREAL_PENALTY_COEF
-        gross = 1 * (99.0 - 100.0) * CONTRACT_SIZE  # -100 USD
-        unreal_ticks = gross / 1.0                  # scale=1 → -100 "units"
+        gross = 1 * (99.0 - 100.0) * CONTRACT_SIZE  # -CONTRACT_SIZE USD
+        unreal_ticks = gross / 1.0                  # scale=1 → -CONTRACT_SIZE "units"
         expected = gross - UNREAL_PENALTY_COEF * max(0.0, -unreal_ticks)
         assert r == pytest.approx(expected)
 
     def test_reward_scaled_to_fixed_tick_unit(self):
-        """+1.0 price move on 1 contract = 100 USD = 10 tick-units (scale $10)."""
+        """+1.0 price move on 1 MGC contract = $10 USD = 10 tick-units (scale $1)."""
         closes = [100.0] * self.N_WARM + [101.0]
         bars, feats = self._frame([100.0] * len(closes),
                                   [p + 0.3 for p in closes],
@@ -713,9 +713,9 @@ class TestRiskAndReward:
             env.step(1)
         env.step(2)                   # long -> entry close[14]=100
         _, r_adv, _, _, _ = env.step(2)
-        # hold (no change) → no cost; gross -100; penalty = coef * 100 units adverse
-        from alpharesearch.rl.config import UNREAL_PENALTY_COEF
-        assert r_adv == pytest.approx(-100.0 - UNREAL_PENALTY_COEF * 100.0)
+        # hold (no change) → no cost; gross -CONTRACT_SIZE; penalty = coef × CONTRACT_SIZE adverse
+        from alpharesearch.rl.config import CONTRACT_SIZE, UNREAL_PENALTY_COEF
+        assert r_adv == pytest.approx(-CONTRACT_SIZE - UNREAL_PENALTY_COEF * CONTRACT_SIZE)
 
         # favourable: long at 100, close 101 → no penalty
         bars2, feats2 = self._warm_frame(nxt=(100.0, 101.3, 99.7, 101.0))
@@ -725,7 +725,7 @@ class TestRiskAndReward:
             env2.step(1)
         env2.step(2)
         _, r_fav, _, _, _ = env2.step(2)
-        assert r_fav == pytest.approx(100.0)  # pure gross, zero penalty
+        assert r_fav == pytest.approx(1.0 * CONTRACT_SIZE)  # pure gross, zero penalty
 
     def test_flat_position_has_no_penalty(self):
         """Flat bars accrue no unrealized penalty."""

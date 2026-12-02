@@ -68,17 +68,40 @@ SESSIONS = {
 
 A bar's `session` label = the bucket containing its wall-clock time in the named zone. `lbma_*` buckets overlap `london_*`; assign `lbma_*` first so fix windows win.
 
-### 0.4 Cost model
+### 0.4 Cost model — COMEX MGC micro gold futures
+
+Tradable instrument: **COMEX MGC** (micro gold futures), 10 troy oz per contract, tick $0.10/oz = **$1.00 per contract per tick**. The old CFD-style half-spread model is replaced by an itemized per-side stack; every input is a named, overridable constant so the numbers can be swapped to a specific broker sheet without touching the pipeline.
 
 ```python
-SPREAD_USD   = 0.30   # half-spread implied: full round-turn spread
-SLIPPAGE_USD = 0.05   # per side
-COST_PER_SIDE = SPREAD_USD / 2 + SLIPPAGE_USD      # 0.20
-COST_ROUNDTURN = 2 * COST_PER_SIDE                  # 0.40 USD
+# --- contract physics -------------------------------------------------
+CONTRACT_OZ       = 10.0                            # MGC: 10 troy oz
+TICK_USD_PER_OZ   = 0.10                            # min price increment ($/oz)
+TICK_VALUE_USD    = TICK_USD_PER_OZ * CONTRACT_OZ   # $1.00 per contract per tick
+
+# --- per-side stack (representative retail-discount values) ----------
+COMMISSION_USD    = 0.41    # broker commission, per contract per side
+EXCHANGE_FEE_USD  = 0.47    # CME/Globex fee, per contract per side
+NFA_FEE_USD       = 0.02    # NFA assessable fee, per side
+SLIPPAGE_TICKS    = 1       # adverse ticks filled against us, per side
+SLIPPAGE_USD      = SLIPPAGE_TICKS * TICK_VALUE_USD  # $1.00 per side
+
+COST_PER_SIDE_CONTRACT   = COMMISSION_USD + EXCHANGE_FEE_USD + NFA_FEE_USD + SLIPPAGE_USD  # $1.90
+COST_ROUNDTURN_CONTRACT  = 2 * COST_PER_SIDE_CONTRACT                                       # $3.80
+
+# --- per-ounce (price-unit) equivalents: keep research in return space
+COST_PER_SIDE    = COST_PER_SIDE_CONTRACT  / CONTRACT_OZ   # $0.19 / oz
+COST_ROUNDTURN   = COST_ROUNDTURN_CONTRACT / CONTRACT_OZ   # $0.38 / oz
 COST_STRESS_MULT = 2.0
 ```
 
-At the sample median price of ~4060, 0.40 USD ≈ 0.99 bps ≈ **0.11× a 5-min σ** (σ ≈ 9 bps) - about a tenth of one bar's standard deviation, and ≈ 0.06× the σ of a trade held the primary 15m (3-bar) horizon. Cost is small against gross bar-to-bar noise but material against the thin expected return a real intraday signal earns, and that is what decides whether 5-minute holding is viable. Every backtest reports gross and net.
+At the sample median price of ~\$4,060, **\$0.38/oz round-turn ≈ 0.94 bps ≈ 0.10× a 5-min σ** (σ ≈ 9 bps) — about a tenth of one bar's standard deviation, and ≈ **0.06× the σ of a trade held at the primary 15m (3-bar) horizon**. Same structural verdict as before: cost is small against gross bar-to-bar noise but material against the thin expected return a real intraday signal earns, and that is what decides whether 5-minute holding is viable. Every backtest reports gross and net.
+
+**Caveats tied to the futures instrument:**
+
+- **Lot granularity.** MGC's minimum position is one whole contract = 10 oz ≈ \$40,600 notional at 4,060. Sub-lot sizing is not possible on the exchange; the `vol_target` layer (Task 8) still computes a continuous target, but a live desk must round to integer contracts and the resulting sizing noise is not modelled here.
+- **Price series stays as XAUUSD spot proxy.** The pipeline continues to consume `XAUUSD_M5_HKT.csv`. The per-trade cost stack is now futures-based, but the price series itself has no futures basis, no contango, and no quarterly roll. Those are *carry* items, orthogonal to per-trade cost, and are excluded from the intraday edge test — flagged in §24 (Limitations).
+- **Roll yield (out of §0.4 scope).** A live MGC strategy pays roughly the front-month annualised contango on notional held across a roll; a same-day-flat intraday edge as defined in §0.5/§0.6 never carries a position across the roll, so the roll cost does not enter the per-trade P&L. It enters capital budgeting and margin planning, which are out of scope for this research plan.
+- **RL cost surface (reconciled).** `alpharesearch/rl/config.py` now imports its contract physics and per-side cost from this config (`CONTRACT_SIZE←CONTRACT_OZ`, `TICK_VALUE←TICK_VALUE_USD`, `COST_PER_SIDE←COST_PER_SIDE_CONTRACT = \$1.90`), so the two surfaces can no longer drift. They agree exactly: RL \$1.90/contract ÷ 10 oz = \$0.19/oz = `COST_PER_SIDE` here. Because the env divides rewards by `REWARD_SCALE_USD = TICK_VALUE`, the price-driven reward is contract-size-invariant; the only behavioural change to the agent is per-side friction moving from 1.5 to 1.9 tick-units (round-turn 3.0 → 3.8 ticks).
 
 ### 0.5 Execution timing (leak-free by construction)
 
@@ -167,7 +190,7 @@ flowchart TD
     direction LR
     TD["trading-day -6h NY→NY"]
     SSN["sessions DST-correct"]
-    COST["cost 0.40 RT ≈ 0.11× 1-bar σ"]
+    COST["cost 0.38 RT ≈ 0.10× 1-bar σ · MGC"]
     LBL["label = log open t+1 → t+1+h"]
     VAL["purged WF · 6 folds"]
   end
@@ -208,20 +231,20 @@ flowchart TD
 
 **Hypotheses → where they are tested**
 
-| Hypothesis | mechanic | table / section | §23 verdict |
-|---|---|---|---|
-| H1 London-open continuation | session open/close | §13 IC, §2 (`ema_slope_20`) | inconclusive |
-| H2 NY late-hour reversion | session open/close | §13 IC (`z_close_288`) | inconclusive |
-| H3 NR7 compression → expansion | compression → range | §3, §13 (`squeeze`) | rejected |
-| H4 round-number rejection | anchoring | §3 `levels` (`is_at_round_50`) | rejected |
-| H5 gap-fill | overnight gap | §3 `gaps` (`gap_atr`) | rejected |
-| H6 VWAP reversion (trendless) | mean reversion | §13 (`z_vwap_288`) | no-feature (absent from gated set) |
-| H7 trend-follow in vol_high | trend × vol | §13 (`adx_14_h1`) | rejected |
-| H8 post-LBMA drift | fixing-window drift | §2/§3 event | calendar (not IC-scored) |
-| H9 day-of-week | calendar | §2 seasonality | calendar (not IC-scored) |
-| H10 efficiency-ratio regime switch | trend vs chop | §13 (`efficiency_ratio_288`) | inconclusive |
-| H11 prior-day-high breakout | breakout vs reject | §3 `prior_day_range` (level-matched null) | supported — **high leg only**, low leg wrong-signed |
-| H12 Asia↔NY extreme see-saw | session extremes | §2.1 `session_seesaw` (hour-matched null) | inconclusive — one leg marginal |
+| Hypothesis                         | mechanic            | table / section                           | §23 verdict                                         |
+|------------------------------------|---------------------|-------------------------------------------|-----------------------------------------------------|
+| H1 London-open continuation        | session open/close  | §13 IC, §2 (`ema_slope_20`)               | inconclusive                                        |
+| H2 NY late-hour reversion          | session open/close  | §13 IC (`z_close_288`)                    | inconclusive                                        |
+| H3 NR7 compression → expansion     | compression → range | §3, §13 (`squeeze`)                       | rejected                                            |
+| H4 round-number rejection          | anchoring           | §3 `levels` (`is_at_round_50`)            | rejected                                            |
+| H5 gap-fill                        | overnight gap       | §3 `gaps` (`gap_atr`)                     | rejected                                            |
+| H6 VWAP reversion (trendless)      | mean reversion      | §13 (`z_vwap_288`)                        | no-feature (absent from gated set)                  |
+| H7 trend-follow in vol_high        | trend × vol         | §13 (`adx_14_h1`)                         | rejected                                            |
+| H8 post-LBMA drift                 | fixing-window drift | §2/§3 event                               | calendar (not IC-scored)                            |
+| H9 day-of-week                     | calendar            | §2 seasonality                            | calendar (not IC-scored)                            |
+| H10 efficiency-ratio regime switch | trend vs chop       | §13 (`efficiency_ratio_288`)              | inconclusive                                        |
+| H11 prior-day-high breakout        | breakout vs reject  | §3 `prior_day_range` (level-matched null) | supported — **high leg only**, low leg wrong-signed |
+| H12 Asia↔NY extreme see-saw        | session extremes    | §2.1 `session_seesaw` (hour-matched null) | inconclusive — one leg marginal                     |
 
 _The discipline across H11/H12 is symmetric-null scoring: each directional test adds a_ `BASE` _row so a pattern is real only if it beats the drift at that same sample point, not against zero. These are_ _**per-hypothesis** verdicts (does the effect beat its matched null)_ _— **not** the strategy go/no-go: §23 can show H11 supported while the cost-aware walk-forward (§17/§21/§22) is still NO-GO._
 
@@ -245,7 +268,7 @@ testpaths = ["tests"]
 addopts = "-q -p no:cacheprovider"
 ```
 
-- [ ] **Step 2: Create `alpharesearch/config.py`** with every constant from Section 0 verbatim (`DATA_PATH`, `TIMEZONE`, `TRADING_DAY_SHIFT`, `SESSIONS`, `SPREAD_USD`, `SLIPPAGE_USD`, `COST_PER_SIDE`, `COST_ROUNDTURN`, `COST_STRESS_MULT`, `HORIZONS`, `PRIMARY_HORIZON`, `N_FOLDS`, `MIN_TRAIN_DAYS`, `PURGE_BARS`, `EMBARGO_BARS`, `FLAT_BUFFER_BARS`, `SHARPE_ANNUAL_BARS`, `WINSOR_PCT`, `ZSCORE_WINDOW`, `CACHE_DIR`).
+- [ ] **Step 2: Create `alpharesearch/config.py`** with every constant from Section 0 verbatim (`DATA_PATH`, `TIMEZONE`, `TRADING_DAY_SHIFT`, `SESSIONS`, `CONTRACT_OZ`, `TICK_USD_PER_OZ`, `TICK_VALUE_USD`, `COMMISSION_USD`, `EXCHANGE_FEE_USD`, `NFA_FEE_USD`, `SLIPPAGE_TICKS`, `SLIPPAGE_USD`, `COST_PER_SIDE_CONTRACT`, `COST_ROUNDTURN_CONTRACT`, `COST_PER_SIDE`, `COST_ROUNDTURN`, `COST_STRESS_MULT`, `HORIZONS`, `PRIMARY_HORIZON`, `N_FOLDS`, `MIN_TRAIN_DAYS`, `PURGE_BARS`, `EMBARGO_BARS`, `FLAT_BUFFER_BARS`, `SHARPE_ANNUAL_BARS`, `WINSOR_PCT`, `ZSCORE_WINDOW`, `CACHE_DIR`).
 
 - [ ] **Step 3: Create `tests/conftest.py`** exposing session-scoped fixtures so tests never re-read the 6 MB CSV:
 
@@ -264,8 +287,8 @@ def small(bars):
 
 - [ ] **Step 4: Verify import works**
 
-Run: `.venv/bin/python -c "import alpharesearch.config as c; print(c.COST_ROUNDTURN)"`
-Expected: `0.4`
+Run: `.venv/bin/python -c "import alpharesearch.config as c; print(round(c.COST_ROUNDTURN, 4))"`
+Expected: `0.38` (MGC round-turn expressed per ounce; \$3.80 per contract / 10 oz)
 
 ---
 
@@ -1179,7 +1202,7 @@ Notebook cells are built programmatically via a small `nbformat` builder script 
 
 - **§22** Failure analysis — where it loses money: regimes, hours, cost sensitivity, the trend-beta decomposition.
 - **§23** Verdict per hypothesis: supported / rejected / inconclusive, with the number that decided it. Go/no-go recommendation for a paper-trading stage.
-- **§24** Limitations & required external data.
+- **§24** Limitations & required external data. Must state: (a) MGC lot granularity (integer contracts, ~\$40,600 notional each) is not modelled in the continuous `vol_target` sizing; (b) the XAUUSD spot proxy carries no futures basis/contango, so front-month **roll yield and carry are excluded** from the §0.4 per-trade cost and are out of scope for this intraday edge test; (c) margin/capital budgeting for a futures account is not modelled.
 - Fill §1 with the real verdict.
 - Execute: `.venv/bin/python -m nbconvert --to notebook --execute --inplace notebooks/01_alpha_research_xauusd_m5.ipynb --ExecutePreprocessor.timeout=900`
 - Verify: no `error` outputs, all figures embedded, file renders.

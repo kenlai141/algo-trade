@@ -6,19 +6,22 @@ from pathlib import Path
 import alpharesearch.config as parent
 
 # ---------------------------------------------------------------- contract model
-CONTRACT_SIZE   = 100          # oz per contract (GC standard)
-TICK_SIZE       = 0.10         # USD/oz minimum increment
-TICK_VALUE      = TICK_SIZE * CONTRACT_SIZE   # $10 per tick
-SPREAD_TICKS    = 3            # round-turn spread in ticks (half per side)
-COST_PER_SIDE   = (SPREAD_TICKS / 2) * TICK_VALUE   # $15 per side, always active
-COMMISSION_LOT  = 0.0          # optional: USD per contract per side (0 = disabled)
-SLIPPAGE_TICKS  = 0            # optional: adverse ticks per trade (0 = disabled)
+# Tradable instrument: COMEX MGC micro gold futures (10 oz, tick $0.10/oz = $1/tick).
+# Contract physics AND the per-side cost stack are imported from the parent config
+# (§0.4 of the alpha-research plan) so the RL and statistical cost surfaces cannot
+# drift apart again. The old CFD-style `SPREAD_TICKS`/`COMMISSION_LOT`/`SLIPPAGE_TICKS`
+# knobs are gone: for a futures contract the friction is commission + exchange/NFA
+# fees + slippage-to-cross, all itemised once in the parent and folded into
+# COST_PER_SIDE below.
+CONTRACT_SIZE   = parent.CONTRACT_OZ             # 10 oz per MGC contract
+TICK_SIZE       = parent.TICK_USD_PER_OZ         # $0.10/oz minimum increment
+TICK_VALUE      = parent.TICK_VALUE_USD          # $1.00 per contract per tick
+COST_PER_SIDE   = parent.COST_PER_SIDE_CONTRACT  # $1.90/side (comm + exch + NFA + 1-tick slip)
 
 
 def round_turn_cost() -> float:
-    """Total cost to open and close one contract position."""
-    side = COST_PER_SIDE + COMMISSION_LOT + SLIPPAGE_TICKS * TICK_VALUE
-    return 2 * side
+    """Total USD to open and close one MGC contract position ($3.80)."""
+    return parent.COST_ROUNDTURN_CONTRACT
 
 
 # ---------------------------------------------------------------- environment
@@ -29,10 +32,10 @@ BARS_PER_DAY    = parent.BARS_PER_DAY       # 276
 
 # ------------------------------------------------------- risk & reward shaping
 # Fixed contract scale instead of rolling z-scoring of raw P&L: rewards are expressed
-# in tick-units of the contract (1 tick on 1 contract = $10). A constant divisor keeps
+# in tick-units of the contract (1 tick on 1 MGC contract = $1). A constant divisor keeps
 # the MDP Markov and the value function O(1); raw USD rewards gave value_loss ~1e5
 # and explained_variance ~0 in the first walk-forward run.
-REWARD_SCALE_USD    = TICK_VALUE            # $10 reward unit = 1 tick on 1 contract
+REWARD_SCALE_USD    = TICK_VALUE            # $1 reward unit = 1 tick on 1 MGC contract
 TRADE_STOP_ATR      = 2.5    # exit a trade when adverse excursion from entry hits 2.5×ATR
 ATR_WINDOW          = 14     # Wilder ATR lookback (bars), same convention as features
 UNREAL_PENALTY_COEF = 0.02   # asymmetric per-bar penalty: coef × max(0, −unrealized units)

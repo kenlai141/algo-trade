@@ -5,6 +5,16 @@ out-of-sample on XAUUSD M5 at $15/side. Design: [rl-agent-design.md](superpowers
 Plan: [rl-agent.md](superpowers/plans/2026-12-01-rl-agent.md) ·
 Runner: [`scripts/run_walk_forward_rl.py`](../scripts/run_walk_forward_rl.py)
 
+> **Cost-surface note (2026-12-02).** This run was executed under the **superseded GC
+> contract model** ($15/side, 100 oz, $10/tick, 3-tick spread) and its figures are left
+> unchanged as the record of that experiment. `alpharesearch/rl/config.py` has since been
+> **reconciled to COMEX MGC** (10 oz, $1/tick) with the cost stack imported from
+> [`config.py`](../alpharesearch/config.py) §0.4 — $1.90/side, $3.80 round-turn. The
+> reconciliation only moves the per-side friction from 1.5 to 1.9 tick-units (the
+> price-driven reward is contract-size-invariant), so the qualitative negative finding is
+> unaffected — it would hold marginally *stronger* under the slightly dearer MGC surface.
+> Re-run the runner if a numbers-current-on-MGC table is needed.
+
 ## Setup
 
 | Item | Value |

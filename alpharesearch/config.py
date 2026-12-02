@@ -30,10 +30,25 @@ SESSION_ORDER = ["asia", "london_am", "lbma_am", "london_pm", "lbma_pm",
                  "ny_am", "ny_pm", "late_ny"]
 
 # ------------------------------------------------------------------- cost model
-SPREAD_USD = 0.30          # full round-turn quoted spread
-SLIPPAGE_USD = 0.05        # per side
-COST_PER_SIDE = SPREAD_USD / 2 + SLIPPAGE_USD    # 0.20 USD
-COST_ROUNDTURN = 2 * COST_PER_SIDE               # 0.40 USD
+# Tradable instrument: COMEX MGC micro gold futures (10 troy oz/contract, tick
+# $0.10/oz = $1.00/contract/tick). Per-side stack is itemised in contract dollars
+# and reduced to per-price-ounce so the research pipeline stays in return space.
+CONTRACT_OZ       = 10.0                            # MGC contract size (troy oz)
+TICK_USD_PER_OZ   = 0.10                            # min price increment ($/oz)
+TICK_VALUE_USD    = TICK_USD_PER_OZ * CONTRACT_OZ   # $1.00 per contract per tick
+
+COMMISSION_USD    = 0.41    # broker commission, per contract per side (retail discount)
+EXCHANGE_FEE_USD  = 0.47    # CME/Globex fee, per contract per side
+NFA_FEE_USD       = 0.02    # NFA assessable fee, per side
+SLIPPAGE_TICKS    = 1       # adverse ticks filled against us, per side
+SLIPPAGE_USD      = SLIPPAGE_TICKS * TICK_VALUE_USD  # $1.00 per side
+
+COST_PER_SIDE_CONTRACT  = COMMISSION_USD + EXCHANGE_FEE_USD + NFA_FEE_USD + SLIPPAGE_USD  # $1.90
+COST_ROUNDTURN_CONTRACT = 2 * COST_PER_SIDE_CONTRACT                                       # $3.80
+
+# Per-ounce (price-unit) equivalents -> backtest/eval stay in return-space (unchanged).
+COST_PER_SIDE    = COST_PER_SIDE_CONTRACT  / CONTRACT_OZ   # $0.19 / oz
+COST_ROUNDTURN   = COST_ROUNDTURN_CONTRACT / CONTRACT_OZ   # $0.38 / oz
 COST_STRESS_MULT = 2.0
 
 # ---------------------------------------------------------------------- horizons

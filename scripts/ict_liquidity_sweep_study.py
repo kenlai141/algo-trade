@@ -98,7 +98,37 @@ def find_pools(bars, *, k=PIVOT_K, tau_atr=TAU_ATR, atr_n=ATR_N_TOL,
     return pool_high, pool_low
 
 
-def find_sweeps(bars, *a): raise NotImplementedError
+def find_sweeps(bars, pool_high, pool_low):
+    """Sweep-and-reclaim events. High pool: high[t] > pool_high[t] AND close[t+1] <
+    pool_high[t] -> fade SHORT (side=-1). Low pool mirrors -> fade LONG (side=+1).
+    Entry at open[t+2]; require t+2 in the same trading day and outside FLAT_BUFFER_BARS.
+    One event per side per (rounded pool level, day): the first only. Strict pierce.
+    Columns: day, sweep_i, confirm_i, entry_i, side, pool_level."""
+    n = len(bars)
+    o, h, l, c = (bars[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+    day = bars["trading_day"].to_numpy()
+    bfe = bars["bar_from_end"].to_numpy()
+    rows, seen = [], set()
+    for t in range(1, n - 2):
+        ok_entry = (day[t + 2] == day[t]) and (bfe[t + 2] >= config.FLAT_BUFFER_BARS)
+        if not ok_entry:
+            continue
+        ph = pool_high[t]
+        if np.isfinite(ph) and h[t] > ph and c[t + 1] < ph:
+            key = (day[t], "h", round(float(ph), 1))
+            if key not in seen:
+                seen.add(key)
+                rows.append({"day": day[t], "sweep_i": t, "confirm_i": t + 1,
+                             "entry_i": t + 2, "side": -1.0, "pool_level": float(ph)})
+        pl = pool_low[t]
+        if np.isfinite(pl) and l[t] < pl and c[t + 1] > pl:
+            key = (day[t], "l", round(float(pl), 1))
+            if key not in seen:
+                seen.add(key)
+                rows.append({"day": day[t], "sweep_i": t, "confirm_i": t + 1,
+                             "entry_i": t + 2, "side": 1.0, "pool_level": float(pl)})
+    cols = ["day", "sweep_i", "confirm_i", "entry_i", "side", "pool_level"]
+    return pd.DataFrame(rows, columns=cols)
 def walk_sweep_trades(bars, *a, **kw): raise NotImplementedError
 def contest_hit(bars, *a, **kw): raise NotImplementedError
 def control_entries(bars, *a, **kw): raise NotImplementedError

@@ -4,7 +4,8 @@ import pytest
 
 from alpharesearch import config
 from alpharesearch.features import (FAMILY, FEATURE_SPECS, SPECS, build_features,
-                                    adx, rsi, supertrend)
+                                    adx, realized_vol, rsi, supertrend,
+                                    _c2c_return, _rolling_ar2)
 
 
 # ------------------------------------------------------------------ registry
@@ -216,3 +217,131 @@ def test_no_volume_derived_features(bars):
     assert "volume" not in FEATURE_SPECS
     assert not [k for k, v in SPECS.items() if "volume" in v[1].lower()
                 and "zero" not in v[1].lower()]
+
+
+# ------------------------------------------------------------- gap-masked returns
+# A halt/weekend bar in the XAUUSD feed spans 65 min to ~2 days of real price
+# movement inside a nominal 5-min slot. Every rolling return feature is
+# contaminated by that compressed outlier; _c2c_return zeroes it.
+def test_c2c_return_zeroes_halt_bar():
+    idx = pd.to_datetime(["2026-01-05 06:00", "2026-01-05 06:05",
+                          "2026-01-05 07:10",   # 65-min halt gap
+                          "2026-01-05 07:15",
+                          "2026-01-08 06:00"])  # 3-day weekend gap
+    close = pd.Series([2500.00, 2500.10, 2505.20, 2505.30, 2520.00], index=idx)
+    r = _c2c_return(close)
+    assert np.isnan(r.iloc[0])                              # no prior bar
+    assert abs(r.iloc[1] - np.log(2500.10 / 2500.00)) < 1e-9  # normal 5-min
+    assert r.iloc[2] == 0.0                                 # halt gap -> zeroed
+    assert abs(r.iloc[3] - np.log(2505.30 / 2505.20)) < 1e-9  # normal
+    assert r.iloc[4] == 0.0                                 # weekend gap -> zeroed
+
+
+def test_c2c_return_no_effect_on_contiguous_sample():
+    """Where every index step is exactly 5 min, _c2c_return must equal log(close).diff()."""
+    idx = pd.date_range("2026-01-05", periods=500, freq="5min")
+    c = pd.Series(2500.0 + np.cumsum(np.random.default_rng(0).normal(size=500)),
+                  index=idx)
+    r = _c2c_return(c)
+    assert np.allclose(r.dropna(), np.log(c).diff().dropna())
+
+
+def test_realized_vol_zeroes_halt_contribution():
+    """A halt bar (index step > 5 min) with a huge price jump must not leak
+    its jump into the rolling return std."""
+    # Two contiguous 5-min chunks separated by a 65-min halt at position 100
+    idx = pd.DatetimeIndex(list(pd.date_range("2026-01-05 06:00", periods=100, freq="5min"))
+                           + list(pd.date_range("2026-01-05 15:20", periods=100, freq="5min")))
+    close = pd.Series(2500.0, index=idx)
+    # jump 100 USD exactly at the halt-crossing bar, then flat again
+    close.iloc[100:] = 2600.0
+    rv = realized_vol(close, 12).iloc[100:].dropna()
+    raw = np.log(close).diff().rolling(12).std().iloc[100:].dropna()
+    # With masking, the halt bar contributes 0 to every window -> rv stays 0.
+    assert (rv < 1e-9).all(), f"gap bar leaked into rv: max={rv.max()}"
+    # Without masking (the previous behaviour), the 100 USD jump appears in rv.
+    assert (raw > 1e-3).any(), "raw baseline should show the halt spike"
+
+
+# ------------------------------------------------------------- AR structure
+AR_FEATURES = ["ar_phi_1_72", "ar_phi_2_72", "ar_innov_z_72",
+               "ar_phi_1_144", "ar_phi_2_144", "ar_innov_z_144"]
+
+
+def test_ar_features_declared_in_specs():
+    for name in AR_FEATURES:
+        assert name in SPECS, f"{name} missing from SPECS"
+        assert FAMILY[name] == "mean_reversion"
+
+
+def test_ar_features_produced(feats):
+    for name in AR_FEATURES:
+        assert name in feats.columns
+        assert feats[name].notna().sum() > 1000, f"{name} is nearly all-NaN"
+
+
+def test_ar_phi_matches_manual_ols():
+    """The closed-form rolling AR(2) must match a direct np.linalg.lstsq fit
+    with intercept on the same trailing window."""
+    rng = np.random.default_rng(42)
+    y = pd.Series(rng.normal(size=600),
+                  index=pd.date_range("2026-01-05", periods=600, freq="5min"))
+    phi1, phi2, _ = _rolling_ar2(y, 72)
+    t = 500
+    W = 72
+    targets = y.iloc[t - W + 1:t + 1].to_numpy()
+    X = np.column_stack([
+        y.iloc[t - W:t].to_numpy(),        # y_{k-1}
+        y.iloc[t - W - 1:t - 1].to_numpy() # y_{k-2}
+    ])
+    Xd = np.column_stack([np.ones(W), X])
+    beta, *_ = np.linalg.lstsq(Xd, targets, rcond=None)
+    _, a1, a2 = beta
+    assert abs(a1 - phi1.iloc[t]) < 1e-6, f"phi1 {phi1.iloc[t]} vs OLS {a1}"
+    assert abs(a2 - phi2.iloc[t]) < 1e-6, f"phi2 {phi2.iloc[t]} vs OLS {a2}"
+
+
+def test_ar_degenerate_window_returns_nan():
+    """A constant series produces a singular X'X -> phi and e must be NaN,
+    never a huge number or an exception."""
+    idx = pd.date_range("2026-01-05", periods=500, freq="5min")
+    y = pd.Series(1.0, index=idx)
+    phi1, phi2, e = _rolling_ar2(y, 72)
+    tail = slice(-100, None)
+    assert np.isnan(phi1.iloc[tail]).all()
+    assert np.isnan(phi2.iloc[tail]).all()
+    assert np.isnan(e.iloc[tail]).all()
+
+
+def test_ar_innov_z_is_standardized(feats):
+    """Over a healthy tail window, ar_innov_z should be roughly N(0, 1).
+    The upper bound is loose because kurtosis of M5 gold returns > 3."""
+    for W in (72, 144):
+        s = feats[f"ar_innov_z_{W}"].dropna().iloc[-5000:]
+        assert abs(s.mean()) < 0.5, f"ar_innov_z_{W} mean={s.mean()}"
+        assert 0.3 < s.std() < 3.0, f"ar_innov_z_{W} std={s.std()}"
+
+
+def test_ar_phi_stays_in_plausible_range(feats):
+    """AR(2) coefficients outside the stationarity triangle would indicate
+    a numerical blow-up, not real data."""
+    for W in (72, 144):
+        p1 = feats[f"ar_phi_1_{W}"].dropna()
+        p2 = feats[f"ar_phi_2_{W}"].dropna()
+        assert p1.abs().max() < 2.5, f"ar_phi_1_{W} max={p1.abs().max()}"
+        assert p2.abs().max() < 2.5, f"ar_phi_2_{W} max={p2.abs().max()}"
+
+
+def test_ar_innov_z_has_no_extreme_spikes_at_gap_bars(bars, feats):
+    """The core reason for the gap fix: Monday-open and halt-open bars must
+    not produce extreme z in ar_innov_z. Prior to the fix these were the
+    biggest values in the column purely from the multi-hour return."""
+    delta = bars.index.to_series().diff()
+    gap = (delta > pd.Timedelta(minutes=5))
+    for W in (72, 144):
+        z = feats[f"ar_innov_z_{W}"]
+        # at a gap bar r_t is 0, so the innovation is small relative to sigma_e;
+        # a value much larger than a few sigma signals the mask didn't take
+        assert z[gap].abs().dropna().quantile(0.99) < 8.0, (
+            f"ar_innov_z_{W} spikes at gap bars: "
+            f"p99={z[gap].abs().dropna().quantile(0.99)}")

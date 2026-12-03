@@ -214,3 +214,14 @@ def test_verdict_is_false_when_any_gate_fails():
     out = ict.run(bars=bars)
     assert "supported" in out["verdict"] and "reasons" in out["verdict"]
     assert out["verdict"]["supported"] is False          # no real edge on a synthetic flat frame
+
+
+# ---- Task 7: no-lookahead truncation ----
+def test_no_lookahead_truncation():
+    """Truncating the frame right after a resolved trade's exit leaves that trade unchanged."""
+    import pandas as pd
+    bars, ev = _single_event_frame(fill=100.0, atr=1.0)
+    full = ict.walk_sweep_trades(bars, ev, k=2.0, direction="fade")
+    cut = int(full.iloc[0]["exit_i"]) + 1
+    tr = ict.walk_sweep_trades(bars.iloc[:cut].reset_index(drop=True), ev, k=2.0, direction="fade")
+    pd.testing.assert_frame_equal(full.iloc[:1].reset_index(drop=True), tr)

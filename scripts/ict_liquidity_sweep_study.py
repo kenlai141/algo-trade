@@ -335,3 +335,38 @@ def run(bars: pd.DataFrame | None = None, cost_mult: float = 1.0) -> dict:
                 if len(trP) else pd.DataFrame([sP]))
     return {"grid": grid, "controls": controls, "per_side": per_side, "stage1": s1,
             "trades": trP, "sweeps": sweeps, "verdict": verdict}
+
+
+def _report(out: dict) -> None:
+    pd.set_option("display.width", 120)
+    print("=" * 96)
+    print("ICT LIQUIDITY-SWEEP REVERSAL  (fade equal-high/low sweep-reclaim, 3xATR(300) bracket, net of MGC cost)")
+    print("=" * 96)
+    s1 = out["stage1"]
+    print(f"STAGE 1  reversal P(+1R before -1R): event={s1['p_event']} (n={s1['n_event']}) "
+          f"vs base={s1['p_base']} (n={s1['n_base']})  z={s1['z']}  passed={s1['passed']}")
+    print("\nstage-2 variant grid (primary = fade/k2):")
+    print(out["grid"].to_string(index=False))
+    print("\nmatched controls (primary geometry k2):")
+    print(out["controls"].to_string(index=False))
+    print("\nper-side (transparency only, not a gate):")
+    print(out["per_side"].to_string(index=False))
+    v = out["verdict"]
+    print(f"\nVERDICT: supported = {v['supported']}")
+    for r in v["reasons"]:
+        print(f"  - failed: {r}")
+    print(f"  fold EV sign-consistency {v['fold_sign_consistency']} over {v['n_folds']} folds")
+    print(f"  deflated Sharpe {v['dsr']} at {v['n_trials']} trials")
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--cost-mult", type=float, default=1.0)
+    a = ap.parse_args()
+    _report(run(cost_mult=a.cost_mult))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

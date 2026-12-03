@@ -69,10 +69,13 @@ ARTIFACTS = ("bars", "features", "features_stationary", "labels", "regimes",
              "stationarity", "ic", "decay", "fold_stability", "redundancy")
 
 # Config knobs that change the *answer*, not just the presentation. A cache built with a
-# different spread or purge is not a slightly older version of this one, it is a different
+# different purge or horizon is not a slightly older version of this one, it is a different
 # experiment, and reading it silently is how a stale conclusion outlives a parameter change.
-TRACKED = ("TRADING_DAY_SHIFT", "SPREAD_USD", "SLIPPAGE_USD", "COST_PER_SIDE",
-           "COST_ROUNDTURN", "PRIMARY_HORIZON", "MAX_HORIZON_BARS", "FLAT_BUFFER_BARS",
+# NOTE: the cost model (COMEX MGC commission/fees/slippage) is deliberately NOT tracked here.
+# Every cached artifact (bars, features, labels, regimes, stationarity, ic, decay, redundancy,
+# fold_stability) is a pure price/return statistic; cost enters only at backtest/eval time in
+# the notebooks and RL, so a cost-constant change must not force a multi-minute cache rebuild.
+TRACKED = ("TRADING_DAY_SHIFT", "PRIMARY_HORIZON", "MAX_HORIZON_BARS", "FLAT_BUFFER_BARS",
            "N_FOLDS", "MIN_TRAIN_DAYS", "PURGE_BARS", "EMBARGO_BARS", "IC_WINDOW",
            "IC_STEP", "WINSOR_PCT", "ZSCORE_WINDOW", "RANK_WINDOW", "MAX_NAN_FFILL",
            "BARS_PER_DAY", "HMM_STATES", "HMM_MIN_DWELL", "REDUNDANCY_THRESH",

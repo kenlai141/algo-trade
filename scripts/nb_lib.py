@@ -93,8 +93,9 @@ print(f"built {_man['created_utc']} in {_man['elapsed_s']}s | "
       f"{_man['rows']:,} bars | {_man['trading_days']} trading days | "
       f"{len(_man['features_kept'])}/{len(_man['features_in'])} features survived the "
       f"stationarity gate")
-print(f"cost model: {config.SPREAD_USD} USD spread + {config.SLIPPAGE_USD} USD slip/side "
-      f"= {config.COST_ROUNDTURN} USD round turn")'''),
+print(f"cost model (COMEX MGC, {config.CONTRACT_OZ:.0f} oz, tick ${config.TICK_VALUE_USD:.2f}): "
+      f"${config.COST_PER_SIDE_CONTRACT:.2f}/side, ${config.COST_ROUNDTURN_CONTRACT:.2f} round turn "
+      f"(${config.COST_ROUNDTURN:.2f}/oz)")'''),
         code('''def load(name):
     """Load a cached frame, restoring the timestamp index where one exists."""
     df = pd.read_parquet(CACHE / f"{name}.parquet")

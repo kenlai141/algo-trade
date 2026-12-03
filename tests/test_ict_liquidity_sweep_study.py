@@ -108,3 +108,65 @@ def test_one_event_per_pool_per_day():
     ph, pl = ict.find_pools(bars2)
     sw = ict.find_sweeps(bars2, ph, pl)
     assert len(sw[sw["side"] == -1.0]) == 1
+
+
+# ---- Task 4: fixed-bracket fade walker ----
+def _single_event_frame(fill=100.0, atr=1.0):
+    """Constant ATR(300)=atr; a single fade-short event (side=-1) entered at index 5."""
+    import numpy as np, pandas as pd
+    n = 20
+    o = [fill] * n; h = [fill + 0.2] * n; l = [fill - 0.2] * n; c = [fill] * n
+    bars = pd.DataFrame({
+        "open": o, "high": h, "low": l, "close": c, "volume": 0.0,
+        "trading_day": pd.Timestamp("2025-06-10"),
+        "bar_from_end": np.arange(n - 1, -1, -1),
+        "atr300": [atr] * n,
+    }, index=pd.date_range("2025-06-10 06:00", periods=n, freq="5min"))
+    ev = pd.DataFrame([{"entry_i": 5, "side": -1.0, "pool_level": 100.0, "sweep_i": 3,
+                        "confirm_i": 4, "day": pd.Timestamp("2025-06-10")}])
+    return bars, ev
+
+
+def test_fade_short_target_and_stop_geometry():
+    bars, ev = _single_event_frame(fill=100.0, atr=1.0)   # 1R = 3.0
+    tr = ict.walk_sweep_trades(bars, ev, k=2.0, direction="fade")
+    row = tr.iloc[0]
+    assert row["stop_px"] == 100.0 + 3.0          # short: stop above
+    assert row["target_px"] == 100.0 - 2.0 * 3.0  # 2R below
+
+
+def test_stop_checked_before_target_on_spanning_bar():
+    import numpy as np
+    bars, ev = _single_event_frame(fill=100.0, atr=1.0)
+    hh = bars["high"].to_numpy(float).copy(); ll = bars["low"].to_numpy(float).copy()
+    # bar 6 spans BOTH stop (103) and target (94): worst case must book the STOP
+    hh[6] = 103.5; ll[6] = 93.5
+    bars["high"] = hh; bars["low"] = ll
+    tr = ict.walk_sweep_trades(bars, ev, k=2.0, direction="fade")
+    assert tr.iloc[0]["exit_reason"] == "stop"
+
+
+def test_inversion_join_control_flips_side():
+    bars, ev = _single_event_frame()
+    fade = ict.walk_sweep_trades(bars, ev, k=2.0, direction="fade").iloc[0]
+    join = ict.walk_sweep_trades(bars, ev, k=2.0, direction="join").iloc[0]
+    # the event side is recorded unchanged; the *executed* trade side is what inverts
+    assert join["side"] == fade["side"] == -1.0
+    assert join["trade_side"] == -fade["trade_side"]
+    assert join["stop_px"] == 100.0 - 3.0 and join["target_px"] == 100.0 + 2.0 * 3.0
+
+
+def test_flat_at_day_end_when_bracket_unresolved():
+    bars, ev = _single_event_frame(fill=100.0, atr=1.0)   # bracket never touched (range +-0.2)
+    tr = ict.walk_sweep_trades(bars, ev, k=2.0, direction="fade").iloc[0]
+    assert tr["exit_reason"] == "flat_close"
+    assert tr["exit_i"] == len(bars) - 1                  # last bar of the day
+
+
+def test_no_trade_when_entry_atr_nan():
+    import numpy as np
+    bars, ev = _single_event_frame()
+    a = bars["atr300"].to_numpy(float).copy(); a[5] = np.nan
+    bars["atr300"] = a
+    tr = ict.walk_sweep_trades(bars, ev, k=2.0, direction="fade")
+    assert tr.empty

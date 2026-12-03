@@ -129,7 +129,61 @@ def find_sweeps(bars, pool_high, pool_low):
                              "entry_i": t + 2, "side": 1.0, "pool_level": float(pl)})
     cols = ["day", "sweep_i", "confirm_i", "entry_i", "side", "pool_level"]
     return pd.DataFrame(rows, columns=cols)
-def walk_sweep_trades(bars, *a, **kw): raise NotImplementedError
+def walk_sweep_trades(bars, events, *, k, direction="fade", cost_mult=1.0):
+    """Resolve each event to one fixed-bracket round trip. Entry at open[entry_i];
+    1R = RISK_ATR_MULT * ATR(300) frozen at the entry bar; stop = fill - side*R;
+    target = fill + side*k*R; stop checked before target each bar (worst case); flat at
+    the entry bar's trading-day end. direction 'join' mirrors side (C1 inversion); the
+    bracket is symmetric so no separate stop branch is needed. Returns one row per trade."""
+    if direction not in ("fade", "join"):
+        raise ValueError("direction must be 'fade' or 'join'")
+    n = len(bars)
+    o, h, l, c = (bars[x].to_numpy(float) for x in ("open", "high", "low", "close"))
+    atr = bars["atr300"].to_numpy(float)
+    bfe = bars["bar_from_end"].to_numpy()
+    cps = config.COST_PER_SIDE * cost_mult
+    day_last = _day_last_index(bars)
+
+    trades = []
+    for r in events.itertuples():
+        ei = int(r.entry_i)
+        orig_side = float(r.side)
+        side = orig_side if direction == "fade" else -orig_side
+        if ei >= n or not np.isfinite(atr[ei]) or bfe[ei] < config.FLAT_BUFFER_BARS:
+            continue
+        fill = o[ei]
+        risk = RISK_ATR_MULT * atr[ei]
+        if not np.isfinite(fill) or fill <= 0 or not np.isfinite(risk) or risk <= 0:
+            continue
+        stop = fill - side * risk
+        target = fill + side * k * risk
+        hi = min(int(day_last[ei]), n - 1)
+        exit_i = exit_px = reason = None
+        for j in range(ei, hi + 1):
+            if side > 0:
+                if l[j] <= stop:
+                    exit_i, exit_px, reason = j, min(stop, o[j]), "stop"
+                elif h[j] >= target:
+                    exit_i, exit_px, reason = j, target, "target"
+            else:
+                if h[j] >= stop:
+                    exit_i, exit_px, reason = j, max(stop, o[j]), "stop"
+                elif l[j] <= target:
+                    exit_i, exit_px, reason = j, target, "target"
+            if exit_i is not None:
+                break
+        if exit_i is None:
+            exit_i, exit_px, reason = hi, c[hi], "flat_close"
+        gross = side * float(np.log(exit_px / fill))
+        cost = cps / fill + cps / exit_px
+        r_mult = (side * (exit_px - fill) - 2 * cps) / risk
+        trades.append({"entry_i": ei, "side": orig_side, "trade_side": side,
+                       "entry_px": fill, "stop_px": stop, "target_px": target,
+                       "exit_i": exit_i, "exit_px": float(exit_px), "exit_reason": reason,
+                       "hold_bars": exit_i - ei, "ret_net": gross - cost, "r_multiple": r_mult})
+    cols = ["entry_i", "side", "trade_side", "entry_px", "stop_px", "target_px",
+            "exit_i", "exit_px", "exit_reason", "hold_bars", "ret_net", "r_multiple"]
+    return pd.DataFrame(trades, columns=cols)
 def contest_hit(bars, *a, **kw): raise NotImplementedError
 def control_entries(bars, *a, **kw): raise NotImplementedError
 def stage1(bars, *a, **kw): raise NotImplementedError

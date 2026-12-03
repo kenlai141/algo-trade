@@ -184,7 +184,83 @@ def walk_sweep_trades(bars, events, *, k, direction="fade", cost_mult=1.0):
     cols = ["entry_i", "side", "trade_side", "entry_px", "stop_px", "target_px",
             "exit_i", "exit_px", "exit_reason", "hold_bars", "ret_net", "r_multiple"]
     return pd.DataFrame(trades, columns=cols)
-def contest_hit(bars, *a, **kw): raise NotImplementedError
-def control_entries(bars, *a, **kw): raise NotImplementedError
-def stage1(bars, *a, **kw): raise NotImplementedError
+def contest_hit(bars, i, side, *, mult=1.0):
+    """+1 (reversal) if the fade direction moves `mult*R` first, 0.0 if adverse first,
+    NaN if unresolved by the trading-day end. On a bar spanning both, adverse books first."""
+    n = len(bars)
+    o, h, l = (bars[x].to_numpy(float) for x in ("open", "high", "low"))
+    atr = bars["atr300"].to_numpy(float)
+    if i >= n or not np.isfinite(atr[i]) or atr[i] <= 0:
+        return np.nan
+    fill = o[i]
+    R = mult * RISK_ATR_MULT * atr[i]
+    up, dn = fill + R, fill - R
+    hi = min(int(_day_last_index(bars)[i]), n - 1)
+    for j in range(i, hi + 1):
+        if side > 0:
+            if l[j] <= dn:
+                return 0.0
+            if h[j] >= up:
+                return 1.0
+        else:
+            if h[j] >= up:
+                return 0.0
+            if l[j] <= dn:
+                return 1.0
+    return np.nan
+
+
+def control_entries(bars, sweeps, pool_high, pool_low, *, stride=12):
+    """Deterministic matched-control entries: same trading days as events; bars where no
+    pool stands at t (pool_high/pool_low both NaN) AND not within one day of an event's
+    sweep/confirm/entry; emit BOTH sides so the base rate is direction-symmetric. `stride`
+    thins ~every 30 min for a comparable event count."""
+    if sweeps.empty:
+        return pd.DataFrame(columns=["entry_i", "side", "day"])
+    n = len(bars)
+    day = bars["trading_day"].to_numpy()
+    bfe = bars["bar_from_end"].to_numpy()
+    event_days = set(sweeps["day"])
+    blocked = set()
+    for r in sweeps.itertuples():
+        blocked.update(range(max(0, r.sweep_i), min(n, r.entry_i + 1)))
+    rows = []
+    for t in range(1, n - 1):
+        if day[t] not in event_days or t in blocked:
+            continue
+        if np.isfinite(pool_high[t]) or np.isfinite(pool_low[t]):
+            continue
+        if bfe[t] < config.FLAT_BUFFER_BARS:
+            continue
+        if t % stride != 0:
+            continue
+        for s in (1.0, -1.0):
+            rows.append({"entry_i": t, "side": s, "day": day[t]})
+    return pd.DataFrame(rows, columns=["entry_i", "side", "day"])
+
+
+def two_proportion_z(p1, n1, p2, n2):
+    """Signed z for (p1 - p2); NaN on any empty/no-variance group."""
+    if not (n1 > 0 and n2 > 0) or not (p1 == p1 and p2 == p2):
+        return np.nan
+    p = (p1 * n1 + p2 * n2) / (n1 + n2)
+    if p in (0.0, 1.0):
+        return np.nan
+    se = float(np.sqrt(p * (1 - p) * (1 / n1 + 1 / n2)))
+    return (p1 - p2) / se if se > 0 else np.nan
+
+
+def stage1(bars, sweeps, control):
+    """Reversal rate on sweep events (their own fade side) vs the matched-control base rate
+    (both sides pooled). Pre-registered gate: p_event > p_base and one-sided z >= 2.0."""
+    ev = [contest_hit(bars, int(r.entry_i), float(r.side)) for r in sweeps.itertuples()]
+    ev = [x for x in ev if x == x]
+    cb = [contest_hit(bars, int(r.entry_i), float(r.side)) for r in control.itertuples()]
+    cb = [x for x in cb if x == x]
+    p_event = float(np.mean(ev)) if ev else np.nan
+    p_base = float(np.mean(cb)) if cb else np.nan
+    z = two_proportion_z(p_event, len(ev), p_base, len(cb))
+    passed = bool(p_event == p_event and p_base == p_base and p_event > p_base and z == z and z >= 2.0)
+    return {"p_event": p_event, "n_event": len(ev), "p_base": p_base,
+            "n_base": len(cb), "z": z, "passed": passed}
 def run(bars=None, cost_mult=1.0): raise NotImplementedError

@@ -170,3 +170,37 @@ def test_no_trade_when_entry_atr_nan():
     bars["atr300"] = a
     tr = ict.walk_sweep_trades(bars, ev, k=2.0, direction="fade")
     assert tr.empty
+
+
+# ---- Task 5: stage-1 first-touch contest + deterministic base-rate control ----
+def test_contest_hit_directional():
+    import numpy as np, pandas as pd
+    n = 10
+    bars = pd.DataFrame({
+        "open": [100.0] * n, "high": [100.0] * n, "low": [100.0] * n,
+        "close": [100.0] * n, "volume": 0.0,
+        "trading_day": pd.Timestamp("2025-06-10"),
+        "bar_from_end": np.arange(n - 1, -1, -1), "atr300": [1.0] * n,
+    }, index=pd.date_range("2025-06-10 06:00", periods=n, freq="5min"))
+    hh = bars["high"].to_numpy(float).copy(); hh[3] = 103.5   # +1R=3 touched first for a long
+    bars["high"] = hh
+    assert ict.contest_hit(bars, 0, +1.0) == 1.0       # favourable before adverse
+    assert ict.contest_hit(bars, 0, -1.0) == 0.0       # short: adverse (up-move) first
+
+
+def test_stage1_uses_control_not_simulation():
+    bars, ev = _single_event_frame()
+    ph, pl = ict.find_pools(bars)
+    sw = ict.find_sweeps(bars, ph, pl)
+    ctrl = ict.control_entries(bars, sw, ph, pl)
+    assert set(ctrl.columns) >= {"entry_i", "side"}     # deterministic index/side, no RNG
+    out = ict.stage1(bars, sw, ctrl)
+    assert set(out) >= {"p_event", "p_base", "z", "passed"}
+
+
+def test_two_proportion_z_matches_manual():
+    import math
+    z = ict.two_proportion_z(0.6, 100, 0.4, 100)
+    p = (0.6 * 100 + 0.4 * 100) / 200
+    se = math.sqrt(p * (1 - p) * (1 / 100 + 1 / 100))
+    assert abs(z - (0.6 - 0.4) / se) < 1e-9

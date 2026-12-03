@@ -55,15 +55,16 @@ def _session_end_index(bars: pd.DataFrame) -> np.ndarray:
 
 def walk_continuation_trades(bars: pd.DataFrame, breakouts: pd.DataFrame, *,
                              k: float, hold: str, direction: str = "join",
-                             session: str = "asia", cost_mult: float = 1.0) -> pd.DataFrame:
+                             cost_mult: float = 1.0) -> pd.DataFrame:
     """Resolve each trigger to one fixed-bracket round trip.
 
     k        : target multiple of 1R (2.0 or 3.0).
-    hold     : 'run' (hold across day boundaries, cap BARS_PER_DAY bars) or
+    hold     : 'run' (hold across day boundaries, cap ~1 trading day) or
                'session' (flat at the entry bar's own session end).
     direction: 'join' trades WITH the break (continuation); 'fade' trades against it (C1).
                Because the bracket is symmetric (stop = fill - side*risk), flipping `side`
                mirrors the geometry automatically — no separate stop branch.
+               `breakouts` is already session-filtered upstream by find_breakouts.
 
     Worst-case: stop checked before target on every bar. Entry at open[t+1].
     """
@@ -88,12 +89,14 @@ def walk_continuation_trades(bars: pd.DataFrame, breakouts: pd.DataFrame, *,
         ei = bi + 1
         if ei >= n or not np.isfinite(atr[ei]):         # warm-up / out of range
             continue
+        # risk is frozen at the entry bar's ATR(300); ret_net is independent of `risk`
+        # (only r_multiple uses it), so this cannot inflate the gated EV.
         if hold == "session":
             if sess[ei] != sess[bi] or bfe[ei] < config.FLAT_BUFFER_BARS:
                 continue                                # cannot flat at a session end
             hi = int(sess_end[ei])
-        else:                                           # run
-            hi = min(n - 1, ei + config.BARS_PER_DAY)
+        else:                                           # run: cap at ~1 trading day
+            hi = min(n - 1, ei + config.BARS_PER_DAY - 1)
         fill = o[ei]
         risk = RISK_ATR_MULT * atr[ei]
         if not np.isfinite(fill) or risk <= 0:
@@ -159,7 +162,7 @@ def run(bars: pd.DataFrame | None = None, cost_mult: float = 1.0) -> dict:
     def variant(k, hold, direction, sess, mult, count=True):
         bk = brk_asia if sess == "asia" else brk_non
         tr = walk_continuation_trades(bars, bk, k=k, hold=hold, direction=direction,
-                                      session=sess, cost_mult=mult)
+                                      cost_mult=mult)
         if count:
             config.TRIALS += 1
         return tr, summarize(tr, tag=f"{sess}/{direction}/k{k:g}/{hold}")

@@ -204,3 +204,13 @@ def test_two_proportion_z_matches_manual():
     p = (0.6 * 100 + 0.4 * 100) / 200
     se = math.sqrt(p * (1 - p) * (1 / 100 + 1 / 100))
     assert abs(z - (0.6 - 0.4) / se) < 1e-9
+
+
+# ---- Task 6: derived verdict ----
+def test_verdict_is_false_when_any_gate_fails():
+    # A synthetic flat frame (ATR(300) undefined) cannot pass every gate -> supported False.
+    bars, _ = make_frame_with_two_equal_highs()
+    bars = ict.prep(bars)
+    out = ict.run(bars=bars)
+    assert "supported" in out["verdict"] and "reasons" in out["verdict"]
+    assert out["verdict"]["supported"] is False          # no real edge on a synthetic flat frame

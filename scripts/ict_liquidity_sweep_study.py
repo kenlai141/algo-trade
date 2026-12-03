@@ -263,4 +263,75 @@ def stage1(bars, sweeps, control):
     passed = bool(p_event == p_event and p_base == p_base and p_event > p_base and z == z and z >= 2.0)
     return {"p_event": p_event, "n_event": len(ev), "p_base": p_base,
             "n_base": len(cb), "z": z, "passed": passed}
-def run(bars=None, cost_mult=1.0): raise NotImplementedError
+def summarize(trades: pd.DataFrame, *, tag: str) -> dict:
+    n = int(len(trades))
+    if n == 0:
+        return {"tag": tag, "n_trades": 0, "ev_net_bps": np.nan, "hit_rate": np.nan,
+                "avg_r_multiple": np.nan, "median_hold_bars": np.nan}
+    tgt = trades["exit_reason"] == "target"
+    return {"tag": tag, "n_trades": n,
+            "ev_net_bps": round(float(trades["ret_net"].mean()) * 1e4, 2),
+            "hit_rate": round(float(tgt.mean()), 3),
+            "avg_r_multiple": round(float(trades["r_multiple"].mean()), 3),
+            "median_hold_bars": float(trades["hold_bars"].median())}
+
+
+def run(bars: pd.DataFrame | None = None, cost_mult: float = 1.0) -> dict:
+    """Prep -> pools -> sweeps + control -> Stage 1 -> Stage-2 grid (k in K_GRID), C1 join,
+    C2 control book, 2x cost stress, walk-forward sign consistency, Deflated Sharpe, and the
+    derived all-clauses verdict (Stage-1 gate is required)."""
+    if bars is None:
+        bars = load_frames()
+    if "atr300" not in bars.columns:
+        bars = prep(bars)
+    pool_high, pool_low = find_pools(bars)
+    sweeps = find_sweeps(bars, pool_high, pool_low)
+    control = control_entries(bars, sweeps, pool_high, pool_low)
+    s1 = stage1(bars, sweeps, control)
+
+    def variant(ev, k, direction, mult, count=True):
+        tr = walk_sweep_trades(bars, ev, k=k, direction=direction, cost_mult=mult)
+        if count:
+            config.TRIALS += 1
+        return tr, summarize(tr, tag=f"{'fade' if direction=='fade' else 'join'}/k{k:g}")
+
+    primary = sweeps[sweeps["side"].notna()] if not sweeps.empty else sweeps
+    trP, sP = variant(primary, 2.0, "fade", cost_mult)                 # PRIMARY
+    _, s3 = variant(primary, 3.0, "fade", cost_mult)
+    _, s_join = variant(primary, 2.0, "join", cost_mult)               # C1 inversion
+    ctrl_tr, s_ctrl = variant(control, 2.0, "fade", cost_mult)         # C2 base-rate book
+    _, s_stress = variant(primary, 2.0, "fade", cost_mult * config.COST_STRESS_MULT, count=False)
+
+    wfrac, wfolds = fold_sign_consistency(bars, trP) if len(trP) else (np.nan, 0)
+    dsr = deflated_strategy_sharpe(trP) if len(trP) else {"dsr": np.nan}
+
+    def _gt(a, b):
+        return (a == a) and (b == b) and (a > b)
+
+    reasons = []
+    if not s1["passed"]:
+        reasons.append(f"stage1 reversal rate {s1['p_event']} vs base {s1['p_base']} z={s1['z']}")
+    if not (sP["ev_net_bps"] == sP["ev_net_bps"] and sP["ev_net_bps"] > 0):
+        reasons.append(f"primary EV not positive: {sP['ev_net_bps']} bps")
+    if not (s_stress["ev_net_bps"] == s_stress["ev_net_bps"] and s_stress["ev_net_bps"] > 0):
+        reasons.append(f"EV not positive at {config.COST_STRESS_MULT}x cost: {s_stress['ev_net_bps']} bps")
+    if not _gt(sP["ev_net_bps"], s_join["ev_net_bps"]):
+        reasons.append("fade does not beat continuation (C1)")
+    if not _gt(sP["ev_net_bps"], s_ctrl["ev_net_bps"]):
+        reasons.append("fade does not beat base-rate control book (C2)")
+    if not (wfrac == wfrac and wfrac >= config.STABILITY_MIN_SIGN_CONSISTENCY):
+        reasons.append(f"fold sign consistency {wfrac} < {config.STABILITY_MIN_SIGN_CONSISTENCY}")
+    if not (dsr.get("dsr") == dsr.get("dsr") and dsr["dsr"] > 0.5):
+        reasons.append(f"deflated Sharpe {dsr.get('dsr')} <= 0.5")
+    supported = (not reasons) and sP["n_trades"] > 0
+    verdict = {"supported": bool(supported), "reasons": reasons, "stage1": s1,
+               "fold_sign_consistency": wfrac, "n_folds": wfolds, "dsr": dsr,
+               "n_trials": config.TRIALS}
+
+    grid = pd.DataFrame([sP, s3])
+    controls = pd.DataFrame([sP, s_join, s_ctrl])
+    per_side = (pd.DataFrame([summarize(trP[trP["side"] == sd],
+                          tag=f"primary/{'long' if sd > 0 else 'short'}") for sd in (1.0, -1.0)])
+                if len(trP) else pd.DataFrame([sP]))
+    return {"grid": grid, "controls": controls, "per_side": per_side, "stage1": s1,
+            "trades": trP, "sweeps": sweeps, "verdict": verdict}

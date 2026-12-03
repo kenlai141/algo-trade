@@ -184,9 +184,11 @@ def walk_sweep_trades(bars, events, *, k, direction="fade", cost_mult=1.0):
     cols = ["entry_i", "side", "trade_side", "entry_px", "stop_px", "target_px",
             "exit_i", "exit_px", "exit_reason", "hold_bars", "ret_net", "r_multiple"]
     return pd.DataFrame(trades, columns=cols)
-def contest_hit(bars, i, side, *, mult=1.0):
+def contest_hit(bars, i, side, *, mult=1.0, day_last=None):
     """+1 (reversal) if the fade direction moves `mult*R` first, 0.0 if adverse first,
-    NaN if unresolved by the trading-day end. On a bar spanning both, adverse books first."""
+    NaN if unresolved by the trading-day end. On a bar spanning both, adverse books first.
+    `day_last` may be a precomputed _day_last_index(bars) array to avoid the O(n) rebuild
+    on every call (the caller loops this over thousands of events/controls)."""
     n = len(bars)
     o, h, l = (bars[x].to_numpy(float) for x in ("open", "high", "low"))
     atr = bars["atr300"].to_numpy(float)
@@ -195,7 +197,9 @@ def contest_hit(bars, i, side, *, mult=1.0):
     fill = o[i]
     R = mult * RISK_ATR_MULT * atr[i]
     up, dn = fill + R, fill - R
-    hi = min(int(_day_last_index(bars)[i]), n - 1)
+    if day_last is None:
+        day_last = _day_last_index(bars)
+    hi = min(int(day_last[i]), n - 1)
     for j in range(i, hi + 1):
         if side > 0:
             if l[j] <= dn:
@@ -253,9 +257,10 @@ def two_proportion_z(p1, n1, p2, n2):
 def stage1(bars, sweeps, control):
     """Reversal rate on sweep events (their own fade side) vs the matched-control base rate
     (both sides pooled). Pre-registered gate: p_event > p_base and one-sided z >= 2.0."""
-    ev = [contest_hit(bars, int(r.entry_i), float(r.side)) for r in sweeps.itertuples()]
+    day_last = _day_last_index(bars)          # hoisted: contest_hit is called per event/control
+    ev = [contest_hit(bars, int(r.entry_i), float(r.side), day_last=day_last) for r in sweeps.itertuples()]
     ev = [x for x in ev if x == x]
-    cb = [contest_hit(bars, int(r.entry_i), float(r.side)) for r in control.itertuples()]
+    cb = [contest_hit(bars, int(r.entry_i), float(r.side), day_last=day_last) for r in control.itertuples()]
     cb = [x for x in cb if x == x]
     p_event = float(np.mean(ev)) if ev else np.nan
     p_base = float(np.mean(cb)) if cb else np.nan

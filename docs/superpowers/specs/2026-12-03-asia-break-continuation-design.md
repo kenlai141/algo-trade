@@ -36,21 +36,21 @@ cost-net, control-gated backtest rather than a frequency claim.
 
 ## 2. Definitions (fixed, not searched)
 
-| Knob                | Value                                                        | Source / rationale                          |
-|---------------------|--------------------------------------------------------------|---------------------------------------------|
-| Prior-day level     | `prev_high = groupby(trading_day).high.max().shift(1)`, `prev_low = …low.min().shift(1)` | Causal: only the *previous* trading day's extremes are visible. Reuses `add_prev_day_levels`. |
-| Asia window         | `bars["session"] == "asia"` (config `00:00–08:00 Europe/London`) | Reuses the repo's session labelling, no re-derived clock. |
-| Trigger             | First Asia bar whose **close** pierces the level (strict `>` high / `<` low), **one per side per trading day** | Identical to the fade study's `find_breakouts`; a long and a short may co-exist the same day. |
-| Entry fill          | **`open[t+1]`** (next bar's open) | Signal on bar t cannot execute on bar t; no lookahead. |
-| Continuation side   | long the up-break, short the down-break                       | The continuation premise.                    |
-| Risk unit **1R**    | `3 × ATR(300)`, Wilder (`M.atr(bars, 300)`), frozen at the entry bar | User's fixed-risk spec. ATR(300) ≈ 25h of M5 bars → a slow, wide volatility yardstick. |
-| Stop                | `fill ∓ 1R` (frozen at entry)                                 | Fixed bracket, **not** the breakout-bar extreme. |
-| Target              | `fill ± k·1R`, `k ∈ {2, 3}`                                   | User's 1:2–1:3 risk-reward.                  |
-| Exit priority       | **stop checked before target** on every bar                   | Worst-case resolution, mirrors `order_backtest` discipline; a bar spanning both books the loss. |
-| Holding mode A      | **run-to-bracket**: hold across session *and* day boundaries until TP or SL; safety cap **1 trading day** (`BARS_PER_DAY = 276` bars) then market-close at that bar's close | A 2–3R target of a 3×ATR(300) bracket rarely resolves intraday; this gives it room. |
-| Holding mode B      | **flat-at-session-end**: force-close at the **last Asia bar** (the bar immediately before the first whose London clock ≥ 08:00) if neither leg touched | The intraday-only variant, for comparison. |
-| Cost                | `config.COST_ROUNDTURN` per round turn; net EV in bps; re-checked at `2×` | Repo MGC cost model.                         |
-| Warm-up             | skip bars before `ATR(300)` is populated (`min_periods = 300`) | No trade on a NaN risk unit.                 |
+| Knob              | Value                                                                                                                                                                       | Source / rationale                                                                              |
+|-------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------|
+| Prior-day level   | `prev_high = groupby(trading_day).high.max().shift(1)`, `prev_low = …low.min().shift(1)`                                                                                    | Causal: only the *previous* trading day's extremes are visible. Reuses `add_prev_day_levels`.   |
+| Asia window       | `bars["session"] == "asia"` (config `00:00–08:00 Europe/London`)                                                                                                            | Reuses the repo's session labelling, no re-derived clock.                                       |
+| Trigger           | First Asia bar whose **close** pierces the level (strict `>` high / `<` low), **one per side per trading day**                                                              | Identical to the fade study's `find_breakouts`; a long and a short may co-exist the same day.   |
+| Entry fill        | **`open[t+1]`** (next bar's open)                                                                                                                                           | Signal on bar t cannot execute on bar t; no lookahead.                                          |
+| Continuation side | long the up-break, short the down-break                                                                                                                                     | The continuation premise.                                                                       |
+| Risk unit **1R**  | `3 × ATR(300)`, Wilder (`M.atr(bars, 300)`), frozen at the entry bar                                                                                                        | User's fixed-risk spec. ATR(300) ≈ 25h of M5 bars → a slow, wide volatility yardstick.          |
+| Stop              | `fill ∓ 1R` (frozen at entry)                                                                                                                                               | Fixed bracket, **not** the breakout-bar extreme.                                                |
+| Target            | `fill ± k·1R`, `k ∈ {2, 3}`                                                                                                                                                 | User's 1:2–1:3 risk-reward.                                                                     |
+| Exit priority     | **stop checked before target** on every bar                                                                                                                                 | Worst-case resolution, mirrors `order_backtest` discipline; a bar spanning both books the loss. |
+| Holding mode A    | **run-to-bracket**: hold across session *and* day boundaries until TP or SL; safety cap **1 trading day** (`BARS_PER_DAY = 276` bars) then market-close at that bar's close | A 2–3R target of a 3×ATR(300) bracket rarely resolves intraday; this gives it room.             |
+| Holding mode B    | **flat-at-session-end**: force-close at the **last Asia bar** (the bar immediately before the first whose London clock ≥ 08:00) if neither leg touched                      | The intraday-only variant, for comparison.                                                      |
+| Cost              | `config.COST_ROUNDTURN` per round turn; net EV in bps; re-checked at `2×`                                                                                                   | Repo MGC cost model.                                                                            |
+| Warm-up           | skip bars before `ATR(300)` is populated (`min_periods = 300`)                                                                                                              | No trade on a NaN risk unit.                                                                    |
 
 ## 3. Study object: the path-aware continuation trade
 

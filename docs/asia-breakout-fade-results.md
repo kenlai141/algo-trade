@@ -13,26 +13,26 @@ not restated here.
 
 ## Setup
 
-| Item | Value |
-|---|---|
-| Data | `data_cache/bars.parquet` — 132,671 bars, 491 trading days, XAUUSD M5 (naive HKT) |
-| Anchor | `ema100 = close.ewm(span=100, adjust=False).mean()` (computed inline, no cache rebuild) |
-| Prior-day level | `groupby(trading_day).high.max().shift(1)` / `.low.min().shift(1)` — strictly causal |
-| Session | `bars["session"] == "asia"` (00:00–08:00 London); C1 control uses every non-Asia bucket |
-| Trigger | First bar per side per day to **close** strictly beyond the level; entry `open[t+1]` |
-| Exit | Target = dynamic EMA100 touch; stop = breakout bar's extreme; stop checked before target |
-| Cost | `COST_ROUNDTURN` = $0.40/round-turn; re-checked at `COST_STRESS_MULT = 2×` |
-| Intraday | flat inside `FLAT_BUFFER_BARS = 6` (30 min) of day end; never cross the trading day |
-| Controls | C1 non-Asia placebo · C2 join-the-break (mirrored geometry: opposite-extreme stop, 2R continuation) |
-| Validation | 6-fold purged walk-forward EV sign-consistency (`STABILITY_MIN_SIGN_CONSISTENCY = 0.60`) + Deflated Sharpe at honest `config.TRIALS` |
+| Item            | Value                                                                                                                                |
+|-----------------|--------------------------------------------------------------------------------------------------------------------------------------|
+| Data            | `data_cache/bars.parquet` — 132,671 bars, 491 trading days, XAUUSD M5 (naive HKT)                                                    |
+| Anchor          | `ema100 = close.ewm(span=100, adjust=False).mean()` (computed inline, no cache rebuild)                                              |
+| Prior-day level | `groupby(trading_day).high.max().shift(1)` / `.low.min().shift(1)` — strictly causal                                                 |
+| Session         | `bars["session"] == "asia"` (00:00–08:00 London); C1 control uses every non-Asia bucket                                              |
+| Trigger         | First bar per side per day to **close** strictly beyond the level; entry `open[t+1]`                                                 |
+| Exit            | Target = dynamic EMA100 touch; stop = breakout bar's extreme; stop checked before target                                             |
+| Cost            | `COST_ROUNDTURN` = $0.40/round-turn; re-checked at `COST_STRESS_MULT = 2×`                                                           |
+| Intraday        | flat inside `FLAT_BUFFER_BARS = 6` (30 min) of day end; never cross the trading day                                                  |
+| Controls        | C1 non-Asia placebo · C2 join-the-break (mirrored geometry: opposite-extreme stop, 2R continuation)                                  |
+| Validation      | 6-fold purged walk-forward EV sign-consistency (`STABILITY_MIN_SIGN_CONSISTENCY = 0.60`) + Deflated Sharpe at honest `config.TRIALS` |
 
 ## Results (`scripts/asia_breakout_fade_study.py`, combined book)
 
-| Cut | n | EV net (bps) | target-reach rate | avg R | mean entry dist→EMA100 (ATR) |
-|---|---|---|---|---|---|
-| asia/fade (hypothesis) | 234 | **−0.59** | 0.107 | −2.198 | 4.27 |
-| nonasia/fade (C1) | 440 | +0.45 | 0.084 | −1.894 | 4.88 |
-| asia/join (C2) | 237 | **+0.65** | 0.329* | −0.418 | 4.27 |
+| Cut                    | n   | EV net (bps) | target-reach rate | avg R  | mean entry dist→EMA100 (ATR) |
+|------------------------|-----|--------------|-------------------|--------|------------------------------|
+| asia/fade (hypothesis) | 234 | **−0.59**    | 0.107             | −2.198 | 4.27                         |
+| nonasia/fade (C1)      | 440 | +0.45        | 0.084             | −1.894 | 4.88                         |
+| asia/join (C2)         | 237 | **+0.65**    | 0.329*            | −0.418 | 4.27                         |
 
 \*For the join row, "target-reach" is the **2R continuation**-reach rate (the join has no EMA100 target).
 

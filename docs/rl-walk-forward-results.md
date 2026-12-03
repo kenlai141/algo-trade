@@ -17,25 +17,25 @@ Runner: [`scripts/run_walk_forward_rl.py`](../scripts/run_walk_forward_rl.py)
 
 ## Setup
 
-| Item | Value |
-|---|---|
-| Data | `data_cache/` — 132,671 bars, 491 trading days, 94 stationarized features + 5 state extras (position, bars_held, bars_left, sin/cos time-of-day; obs dim 99) |
-| Agent | PPO (SB3), MlpPolicy [128, 64], γ=0.999, min-hold 6 bars, flat buffer 6 bars |
-| Cost | $1.90/side, $3.80 round-turn (COMEX MGC: 10 oz, tick $0.10/oz = $1/tick; comm+exchange+NFA+1-tick slippage; imported from `config.py` §0.4) |
-| Validation | 6-fold purged walk-forward (`evaluation.purged_walk_forward`, same purge/embargo as rule-based pipeline) |
-| Budget | 200k timesteps/fold (~1,000 fps effective, CPU, 23.1 min total) — below the spec's 2M default |
-| Baseline | `run_signal_baseline`: best train-window-IC feature → `signals.make_signal` → `evaluation.backtest` |
+| Item       | Value                                                                                                                                                        |
+|------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Data       | `data_cache/` — 132,671 bars, 491 trading days, 94 stationarized features + 5 state extras (position, bars_held, bars_left, sin/cos time-of-day; obs dim 99) |
+| Agent      | PPO (SB3), MlpPolicy [128, 64], γ=0.999, min-hold 6 bars, flat buffer 6 bars                                                                                 |
+| Cost       | $1.90/side, $3.80 round-turn (COMEX MGC: 10 oz, tick $0.10/oz = $1/tick; comm+exchange+NFA+1-tick slippage; imported from `config.py` §0.4)                  |
+| Validation | 6-fold purged walk-forward (`evaluation.purged_walk_forward`, same purge/embargo as rule-based pipeline)                                                     |
+| Budget     | 200k timesteps/fold (~1,000 fps effective, CPU, 23.1 min total) — below the spec's 2M default                                                                |
+| Baseline   | `run_signal_baseline`: best train-window-IC feature → `signals.make_signal` → `evaluation.backtest`                                                          |
 
 ## Results (deterministic eval on each OOS window)
 
-| Fold | OOS window | RL Sharpe | Baseline Sharpe | RL P&L (USD, 1 MGC lot) | Trades | Avg hold | Win rate |
-|---|---|---|---|---|---|---|---|
-| 0 | 2025-05 → 2025-08 | −5.45 | 0.0 | −4,286 | 1,815 | 10.0 | 48.9% |
-| 1 | 2025-08 → 2025-11 | −3.00 | 0.0 | −4,546 | 3,078 | 5.8 | 49.3% |
-| 2 | 2025-11 → 2026-02 | −2.51 | 0.0 | −4,230 | 1,128 | 16.0 | 46.1% |
-| 3 | 2026-02 → 2026-05 | −0.42 | 0.0 | −434 | 494 | 35.1 | 51.5% |
-| 4 | 2026-05 → 2026-08 | −2.20 | 0.0 | −5,175 | 2,375 | 7.6 | 51.2% |
-| 5 | 2026-08 → 2026-11 | −2.97 | 0.0 | −4,498 | 2,183 | 8.8 | 48.8% |
+| Fold | OOS window        | RL Sharpe | Baseline Sharpe | RL P&L (USD, 1 MGC lot) | Trades | Avg hold | Win rate |
+|------|-------------------|-----------|-----------------|-------------------------|--------|----------|----------|
+| 0    | 2025-05 → 2025-08 | −5.45     | 0.0             | −4,286                  | 1,815  | 10.0     | 48.9%    |
+| 1    | 2025-08 → 2025-11 | −3.00     | 0.0             | −4,546                  | 3,078  | 5.8      | 49.3%    |
+| 2    | 2025-11 → 2026-02 | −2.51     | 0.0             | −4,230                  | 1,128  | 16.0     | 46.1%    |
+| 3    | 2026-02 → 2026-05 | −0.42     | 0.0             | −434                    | 494    | 35.1     | 51.5%    |
+| 4    | 2026-05 → 2026-08 | −2.20     | 0.0             | −5,175                  | 2,375  | 7.6      | 51.2%    |
+| 5    | 2026-08 → 2026-11 | −2.97     | 0.0             | −4,498                  | 2,183  | 8.8      | 48.8%    |
 
 RL beats baseline in **0/6 folds**. Mean OOS Sharpe **−2.76** vs baseline **0.00**.
 Total OOS net ≈ **−$23.2K** on one MGC lot over 11,073 position changes — ≈ $21K of that is

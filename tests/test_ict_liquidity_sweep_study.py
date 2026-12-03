@@ -218,10 +218,17 @@ def test_verdict_is_false_when_any_gate_fails():
 
 # ---- Task 7: no-lookahead truncation ----
 def test_no_lookahead_truncation():
-    """Truncating the frame right after a resolved trade's exit leaves that trade unchanged."""
-    import pandas as pd
+    """Truncating the frame right after a resolved trade's exit leaves that trade unchanged.
+    The exit must be an INTERIOR bar (bracket hit before day-end) so the truncation actually
+    removes future bars - a day-end flat_close exit would make the cut a no-op and the test
+    vacuous."""
+    import numpy as np, pandas as pd
     bars, ev = _single_event_frame(fill=100.0, atr=1.0)
+    hh = bars["high"].to_numpy(float).copy(); hh[7] = 103.5   # short stop (103) touched at bar 7
+    bars["high"] = hh
     full = ict.walk_sweep_trades(bars, ev, k=2.0, direction="fade")
+    assert full.iloc[0]["exit_reason"] == "stop"        # resolved before the day's last bar
+    assert int(full.iloc[0]["exit_i"]) < len(bars) - 1  # non-trivial: there is future data to drop
     cut = int(full.iloc[0]["exit_i"]) + 1
     tr = ict.walk_sweep_trades(bars.iloc[:cut].reset_index(drop=True), ev, k=2.0, direction="fade")
     pd.testing.assert_frame_equal(full.iloc[:1].reset_index(drop=True), tr)

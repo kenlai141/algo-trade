@@ -13,3 +13,50 @@ def test_module_has_public_surface():
     for name in ("find_pools", "find_sweeps", "walk_sweep_trades",
                  "contest_hit", "control_entries", "stage1", "run"):
         assert hasattr(ict, name), name
+
+
+# ---- shared synthetic-frame helpers (used across the study tests) ----
+def _ohlc(opens, highs, lows, closes, day="2025-06-10"):
+    import numpy as np, pandas as pd
+    n = len(closes)
+    idx = pd.date_range("2025-06-10 06:00", periods=n, freq="5min")
+    return pd.DataFrame({
+        "open": np.asarray(opens, float), "high": np.asarray(highs, float),
+        "low": np.asarray(lows, float), "close": np.asarray(closes, float),
+        "volume": 0.0, "trading_day": pd.Timestamp(day),
+        "bar_from_end": np.arange(n - 1, -1, -1),
+    }, index=idx)
+
+
+def make_frame_with_two_equal_highs(high_prices=(110.0, 110.05), k=3):
+    """Flat base (ATR small) with two swing-high pivots at ~equal price.
+    Returns bars and the positional index of the SECOND pivot."""
+    base_h = [100.0] * 60; base_l = [99.4] * 60; base_c = [99.7] * 60
+    opens = list(base_h)
+    highs, lows, closes = list(base_h), list(base_l), list(base_c)
+    pivots = []
+    for price in high_prices:
+        i = 5 + len(pivots) * 20
+        highs[i] = price          # pivot high: strictly above neighbours (flat base = 100)
+        closes[i] = price - 0.05
+        pivots.append(i)
+    bars = _ohlc(opens, highs, lows, closes)
+    return bars, pivots[-1]
+
+
+def test_pool_forms_only_after_second_pivot_confirms():
+    import numpy as np
+    bars, piv2 = make_frame_with_two_equal_highs()
+    bars = ict.prep(bars)
+    pool_high, _ = ict.find_pools(bars, k=3, tau_atr=0.25, atr_n=14, lookback=276)
+    # pivot at piv2 is knowable only at piv2 + k
+    assert any(np.isfinite(pool_high[piv2 + 3:]))
+    assert np.isnan(pool_high[:piv2 + 3]).all()   # before confirm: no standing equal-high pool
+
+
+def test_pool_rejects_pivots_outside_tolerance():
+    import numpy as np
+    bars, _ = make_frame_with_two_equal_highs(high_prices=(110.0, 130.0))  # spread far > tau*ATR
+    bars = ict.prep(bars)
+    pool_high, _ = ict.find_pools(bars, k=3, tau_atr=0.25, atr_n=14, lookback=276)
+    assert np.isnan(pool_high).all()

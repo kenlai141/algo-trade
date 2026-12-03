@@ -54,7 +54,50 @@ def _day_last_index(bars: pd.DataFrame) -> np.ndarray:
     return np.array([last[day[i]] for i in range(n)], dtype=np.int64)
 
 
-def find_pools(bars, **kw): raise NotImplementedError
+def find_pools(bars, *, k=PIVOT_K, tau_atr=TAU_ATR, atr_n=ATR_N_TOL,
+               lookback=CLUSTER_LOOKBACK):
+    """Per-bar standing equal-high / equal-low liquidity pools from confirmed swings.
+    A pool is the last two same-side pivots (by pivot index) that are (a) confirmed by
+    bar t (pivot_index + k <= t), (b) within `lookback` bars of t, and (c) within
+    `tau_atr * ATR(atr_n)` of each other. Level = max (highs, resistance) / min (lows,
+    support). Strictly causal: only pivots whose confirmation bar is <= t are visible.
+    Returns (pool_high, pool_low) float arrays, NaN where no pool stands."""
+    import bisect
+    n = len(bars)
+    sw = M.swings(bars, k)
+    h = bars["high"].to_numpy(float)
+    l = bars["low"].to_numpy(float)
+    a = M.atr(bars, atr_n).to_numpy(float)
+    mh = sw["swing_high_mark"].to_numpy(float)
+    ml = sw["swing_low_mark"].to_numpy(float)
+
+    def arrays(mark, prices):
+        idx = np.nonzero(mark == 1.0)[0]                 # pivot bars (marks are NaN in trailing k)
+        return idx.astype(np.int64), prices[idx]
+
+    idx_h, px_h = arrays(mh, h)
+    idx_l, px_l = arrays(ml, l)
+    pool_high = np.full(n, np.nan)
+    pool_low = np.full(n, np.nan)
+
+    def scan(idx, px, pool, extreme):
+        for t in range(n):
+            at = a[t]
+            if not np.isfinite(at) or at <= 0:
+                continue
+            hi = bisect.bisect_right(idx, t - k)         # pivots confirmed by t
+            lo = bisect.bisect_left(idx, t - lookback)   # pivots still in the window
+            if hi - lo < 2:
+                continue
+            w = px[lo:hi]                                # oldest -> newest confirmed, fresh
+            if abs(w[-1] - w[-2]) <= tau_atr * at:
+                pool[t] = extreme(w[-1], w[-2])
+
+    scan(idx_h, px_h, pool_high, max)
+    scan(idx_l, px_l, pool_low, min)
+    return pool_high, pool_low
+
+
 def find_sweeps(bars, *a): raise NotImplementedError
 def walk_sweep_trades(bars, *a, **kw): raise NotImplementedError
 def contest_hit(bars, *a, **kw): raise NotImplementedError

@@ -99,18 +99,20 @@ from pathlib import Path
 import alpharesearch.config as parent
 
 # ---------------------------------------------------------------- contract model
-CONTRACT_SIZE   = 100          # oz per contract (GC standard)
-TICK_SIZE       = 0.10         # USD/oz minimum increment
-TICK_VALUE      = TICK_SIZE * CONTRACT_SIZE   # $10 per tick
-SPREAD_TICKS    = 3            # round-turn spread in ticks (half per side)
-COST_PER_SIDE   = (SPREAD_TICKS / 2) * TICK_VALUE   # $15 per side, always active
-COMMISSION_LOT  = 0.0          # optional: USD per contract per side (0 = disabled)
-SLIPPAGE_TICKS  = 0            # optional: adverse ticks per trade (0 = disabled)
+# COMEX MGC micro gold futures (10 oz, tick $0.10/oz = $1/tick). Contract physics and
+# the per-side cost stack are imported from the parent config (§0.4 of the alpha-research
+# plan) so the RL and statistical cost surfaces cannot drift apart. The old CFD-style
+# SPREAD_TICKS/COMMISSION_LOT/SLIPPAGE_TICKS knobs are gone: for a futures contract the
+# friction is commission + exchange/NFA fees + slippage-to-cross, itemised once in the
+# parent and folded into COST_PER_SIDE.
+CONTRACT_SIZE   = parent.CONTRACT_OZ             # 10 oz per MGC contract
+TICK_SIZE       = parent.TICK_USD_PER_OZ         # $0.10/oz minimum increment
+TICK_VALUE      = parent.TICK_VALUE_USD          # $1.00 per contract per tick
+COST_PER_SIDE   = parent.COST_PER_SIDE_CONTRACT  # $1.90/side (comm + exch + NFA + 1-tick slip)
 
 def round_turn_cost() -> float:
-    """Total cost to open and close one contract position."""
-    side = COST_PER_SIDE + COMMISSION_LOT + SLIPPAGE_TICKS * TICK_VALUE
-    return 2 * side
+    """Total USD to open and close one MGC contract position ($3.80)."""
+    return parent.COST_ROUNDTURN_CONTRACT
 
 # ---------------------------------------------------------------- environment
 MAX_POSITION    = 1            # always ±1 or 0
@@ -119,10 +121,10 @@ FLAT_BUFFER     = parent.FLAT_BUFFER_BARS   # 6 bars before day-end: forced flat
 BARS_PER_DAY    = parent.BARS_PER_DAY       # 276
 
 # ------------------------------------------------------- risk & reward shaping
-REWARD_SCALE_USD    = TICK_VALUE  # fixed contract scale: 1 reward unit = 1 tick ($10)
+REWARD_SCALE_USD    = TICK_VALUE  # fixed contract scale: 1 reward unit = 1 tick ($1)
 TRADE_STOP_ATR      = 2.5         # adverse excursion from entry → forced exit
 ATR_WINDOW          = 14          # Wilder ATR lookback (bars)
-UNREAL_PENALTY_COEF = 0.02        # per-bar penalty on cumulative negative unrealized P&L
+UNREAL_PENALTY_COEF = 0.15        # per-bar penalty on cumulative negative unrealized P&L
 
 # ---------------------------------------------------------------- MDP / discount
 GAMMA           = 0.999        # high discount → agent values full-trade P&L
@@ -269,6 +271,9 @@ frame, already z-scored causal — no further normalization needed for the MLP.
 - Forced flat: during the last `FLAT_BUFFER` bars, `target_n` is overridden to 0. The
   agent's last valid decision is at bar `day_end - FLAT_BUFFER`.
 - Risk exit: a 2.5×ATR adverse excursion stops the trade intra-bar (see §5.6).
+- No phantom entry: on the final bar (`t + 1 >= day_end`) an action cannot (re)open a
+  position — a fresh entry or reversal is downgraded to flat, so no entry cost is charged
+  for a position that could never be marked or exited. This holds even when FLAT_BUFFER=0.
 
 ### 5.6 Risk exits and reward units (rev. 2026-12-01)
 
@@ -284,7 +289,7 @@ Three changes, all configurable:
    min-hold** (it is a risk rule, like the EOD flat), costs one side, and defers the
    agent's action to the next bar (no same-bar re-entry).
 2. **Fixed reward scale instead of rolling normalization.** Rewards are USD P&L divided
-   by the constant `REWARD_SCALE_USD = TICK_VALUE` ($10 = 1 tick on 1 contract). A
+   by the constant `REWARD_SCALE_USD = TICK_VALUE` ($1 = 1 tick on 1 MGC contract). A
    constant divisor keeps the MDP Markov (a rolling σ would leak a time-varying, non-
    state transformation into the value function) and puts typical bar rewards at O(1–10).
 3. **Asymmetric adverse-excursion penalty.** Each bar a trade is live:
@@ -292,7 +297,19 @@ Three changes, all configurable:
    `unrealized = n × (close[t+1] − entry) × CONTRACT_SIZE / REWARD_SCALE_USD` is the
    **cumulative** unrealized P&L of the current trade. Favourable excursion and flat
    bars accrue nothing, so the agent is pushed toward trades whose MAE stays small —
-   it dies harder on losers than it lives on winners.
+   it dies harder on losers than it lives on winners. A force-stopped trade is no
+   exception: the stop bar accrues the penalty too, measured at the exit **fill** (the
+   true adverse low/high, since `close[t+1]` may have recovered back above the stop), so
+   the deepest excursion — the one that ends the trade — is never the bar that escapes it.
+
+   Magnitude: the coefficient is set so the penalty actually shapes behaviour rather
+   than being a rounding error against per-bar P&L. A trade bleeding linearly from entry
+   to its 2.5×ATR stop accrues roughly `coef × A × H / 2` penalty units over `H` bars
+   (`A` = adverse at the stop, in units). With `UNREAL_PENALTY_COEF = 0.15` and a typical
+   M5 gold loser reaching the stop over ~10–15 bars, that sums to about one extra copy of
+   the stop loss — a losing trade is penalised roughly as hard again as its realised P&L,
+   while a winner never pays it. The earlier `0.02` was ~7× too small: even at the stop it
+   added <1 unit/bar, dwarfed by the $1.90 entry cost and $10–30 of bar P&L noise.
 
 Note: the penalty and stop are deliberate objective changes (risk-shaped preferences),
 not unbiased P&L accounting. `evaluate_agent` still reports gross USD P&L components in
@@ -459,7 +476,7 @@ Reported per OOS fold and aggregated across folds:
    MIN_HOLD_BARS=6), position stays +1.
 3. `test_min_hold_allows_after_n_bars` — exit at bar 6+ succeeds.
 4. `test_flat_buffer_forces_exit` — bar `day_end - FLAT_BUFFER` → position forced to 0.
-5. `test_reward_gross_matches_formula` — hand-computed `n × Δprice × 100 − cost` equals env
+5. `test_reward_gross_matches_formula` — hand-computed `n × Δprice × CONTRACT_SIZE − cost` equals env
    reward.
 6. `test_cost_charged_on_change_only` — same action → same position → cost = 0.
 7. `test_sign_flip_costs_two_sides` — +1 → -1 → `delta=2`, cost = 2 × per_side.

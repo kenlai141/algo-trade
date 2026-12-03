@@ -623,10 +623,15 @@ class TestRiskAndReward:
         env.step(2)                   # go long -> fills at close[14]=100, stop=98.5
         assert env.n == 1
         _, r, _, _, info = env.step(2)  # bar 15: low 98.0 <= 98.5 → stopped
-        from alpharesearch.rl.config import CONTRACT_SIZE, COST_PER_SIDE, REWARD_SCALE_USD
-        expected = (1 * (98.5 - 100.0) * CONTRACT_SIZE - 1 * COST_PER_SIDE) / REWARD_SCALE_USD
+        from alpharesearch.rl.config import (CONTRACT_SIZE, COST_PER_SIDE,
+                                             REWARD_SCALE_USD, UNREAL_PENALTY_COEF)
+        # stop bar accrues the MAE penalty at the exit fill (98.5), not just gross-cost
+        stop_units = 1 * (98.5 - 100.0) * CONTRACT_SIZE / REWARD_SCALE_USD  # -15
+        penalty = UNREAL_PENALTY_COEF * max(0.0, -stop_units)
+        expected = stop_units - COST_PER_SIDE / REWARD_SCALE_USD - penalty
         assert env.n == 0
         assert info.get("stopped") is True
+        assert info["unreal_penalty"] == pytest.approx(penalty)
         assert r == pytest.approx(expected)
 
     def test_atr_stop_gap_fills_at_open(self):
@@ -638,9 +643,14 @@ class TestRiskAndReward:
             env.step(1)
         env.step(2)                   # long -> fills at close[14]=100, stop 98.5
         _, r, _, _, info = env.step(2)  # bar 15 open 98.0 < 98.5 → fill 98.0
-        from alpharesearch.rl.config import CONTRACT_SIZE, COST_PER_SIDE, REWARD_SCALE_USD
-        expected = (1 * (98.0 - 100.0) * CONTRACT_SIZE - 1 * COST_PER_SIDE) / REWARD_SCALE_USD
+        from alpharesearch.rl.config import (CONTRACT_SIZE, COST_PER_SIDE,
+                                             REWARD_SCALE_USD, UNREAL_PENALTY_COEF)
+        # gap fill 98.0 is a deeper excursion than the stop level → larger MAE penalty
+        stop_units = 1 * (98.0 - 100.0) * CONTRACT_SIZE / REWARD_SCALE_USD  # -20
+        penalty = UNREAL_PENALTY_COEF * max(0.0, -stop_units)
+        expected = stop_units - COST_PER_SIDE / REWARD_SCALE_USD - penalty
         assert env.n == 0
+        assert info["unreal_penalty"] == pytest.approx(penalty)
         assert r == pytest.approx(expected)
 
     def test_atr_stop_short_side(self):
@@ -736,3 +746,31 @@ class TestRiskAndReward:
             env.step(1)
         _, r, _, _, _ = env.step(1)   # stay flat at bar 14
         assert r == pytest.approx(0.0)
+
+    def test_no_phantom_entry_on_last_bar(self):
+        """Item B: an enter action on the final bar is blocked — no position, no entry cost."""
+        bars, feats = self._warm_frame()          # 15 flat bars, day_end=15 (last idx 14)
+        env = self._env(bars, feats, trade_stop_atr=0.0, reward_scale=1.0,
+                        unreal_penalty_coef=0.0)
+        env.reset()
+        for _ in range(14):                        # flat to t=14 (the final bar)
+            env.step(1)
+        _, r, term, _, info = env.step(2)          # long requested on the last bar
+        assert env.n == 0                          # entry blocked, stays flat
+        assert info["delta"] == 0                  # no phantom entry cost
+        assert info["cost"] == 0.0
+        assert r == pytest.approx(0.0)
+        assert term is True
+
+    def test_reversal_on_last_bar_becomes_exit(self):
+        """Item B: a sign-flip on the final bar degrades to a plain exit (no phantom short)."""
+        bars, feats = self._warm_frame(nxt=(100.0, 100.3, 99.7, 100.0))  # 16 bars
+        env = self._env(bars, feats, trade_stop_atr=0.0, reward_scale=1.0,
+                        unreal_penalty_coef=0.0)
+        env.reset()
+        for _ in range(14):                        # flat to t=14
+            env.step(1)
+        env.step(2)                                # go long at t=14 (fills close[15])
+        assert env.n == 1
+        _, _, _, _, _ = env.step(0)                # t=15 is last bar: short requested -> exit
+        assert env.n == 0                          # flattened, not phantom short (-1)

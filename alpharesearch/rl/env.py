@@ -6,6 +6,7 @@ Reward = (gross USD P&L − cost) / REWARD_SCALE_USD − unrealized penalty, i.e
 Risk exits: 2.5×ATR adverse excursion from entry force-flats the trade (overrides
 min-hold); the EOD flat buffer still applies.
 Min-hold constraint: position changes rejected before MIN_HOLD_BARS.
+Last-bar guard: a position cannot be (re)opened on the final bar (no phantom entry cost).
 """
 from __future__ import annotations
 
@@ -191,6 +192,14 @@ class FuturesTradingEnv(gym.Env):
         if self.n != 0 and target_n != self.n and self.bars_held < self.min_hold:
             target_n = self.n  # rejected, stay in position
 
+        # --- Last-bar phantom-entry guard ---
+        # A position (re)opened at the final bar earns nothing (d_price = 0) and can never
+        # be marked or exited before the episode ends, yet would still be charged an entry
+        # cost — a phantom. Block any action that would *newly* hold a position on the last
+        # bar (fresh entry or reversal). Plain exits and continued holds are left untouched.
+        if self.t + 1 >= self.day_end and target_n != 0 and target_n != self.n:
+            target_n = 0
+
         # --- Price path for this bar interval [close[t], close[t+1]] ---
         if self.t + 1 < self.day_end:
             d_price = self._day_closes[self.t + 1] - self._day_closes[self.t]
@@ -232,6 +241,18 @@ class FuturesTradingEnv(gym.Env):
         reward = (gross - trade_cost) / self.reward_scale
         unreal_penalty = 0.0
         if stopped:
+            # A force-stop flattens the position, so the generic block below (gated on
+            # self.n != 0) would skip the very bar with the deepest excursion. Penalise
+            # the stop here at the exit fill — the true adverse low/high, not the
+            # possibly-recovered close[t+1] — so the MAE penalty covers the stop bar too.
+            # The realised stop loss is already in `gross`; this is only the risk-shaping
+            # add-on, measured from entry to the fill.
+            if self.unreal_penalty_coef > 0 and self.entry_price is not None:
+                stop_unreal = (self.n * (fill - self.entry_price)
+                               * rl_config.CONTRACT_SIZE / self.reward_scale)
+                if stop_unreal < 0:
+                    unreal_penalty = self.unreal_penalty_coef * -stop_unreal
+                    reward -= unreal_penalty
             self.n = 0
             self.bars_held = 0
             self.entry_price = None

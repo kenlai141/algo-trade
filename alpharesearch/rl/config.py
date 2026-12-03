@@ -38,7 +38,11 @@ BARS_PER_DAY    = parent.BARS_PER_DAY       # 276
 REWARD_SCALE_USD    = TICK_VALUE            # $1 reward unit = 1 tick on 1 MGC contract
 TRADE_STOP_ATR      = 2.5    # exit a trade when adverse excursion from entry hits 2.5×ATR
 ATR_WINDOW          = 14     # Wilder ATR lookback (bars), same convention as features
-UNREAL_PENALTY_COEF = 0.02   # asymmetric per-bar penalty: coef × max(0, −unrealized units)
+UNREAL_PENALTY_COEF = 0.15   # asymmetric per-bar penalty: coef × max(0, −unrealized units)
+# Sized so the penalty shapes behaviour, not a rounding error: a loser bleeding to its
+# 2.5×ATR stop over ~10–15 bars accrues ~coef × A × H / 2 ≈ one extra copy of the stop, so
+# losers die roughly as hard again as their realised P&L while winners never pay it. The
+# prior 0.02 was ~7× too small (added <1 unit/bar, dwarfed by the $1.90 entry cost).
 
 # ---------------------------------------------------------------- MDP / discount
 GAMMA           = 0.999        # high discount → agent values full-trade P&L

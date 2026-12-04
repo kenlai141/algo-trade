@@ -24,23 +24,30 @@ publishable outcome.
 
 ## 1. Definitions (fixed, not searched)
 
-| Knob                | Value | Source / rationale |
-|---------------------|-------|--------------------|
-| Swing pivot         | `market_structure.swings(bars, k=3)` → confirmed pivot stream | Reuses the leak-tested detector; `last_swing_high/last_swing_low` are knowable at `pivot_index + k`, never before. |
-| Liquidity pool      | ≥ 2 confirmed same-side pivots whose prices lie within `τ = 0.25 · ATR(14)` of each other, formed within the trailing **one trading day** (≤ 276 bars) of the sweep bar | ICT "equal highs/lows" = clustered stops. ATR-scaled tolerance is regime-aware. |
-| Pool level          | swept-high pool = the **max** pivot in the cluster (resistance); swept-low pool = the **min** pivot (support) | The obvious resting-stop line beyond which liquidity sits. |
-| Causal gate         | all constituent pivots of the pool must be **confirmed by the sweep bar** (`pivot_index + k ≤ sweep_bar`) | No future information in level construction. |
-| Sweep (bar `t`)     | a same-side pool is **taken**: high pool → `high[t] > pool_high`; low pool → `low[t] < pool_low` (strict) | The raid that trips stops beyond the level. |
-| Reclaim / confirm (bar `t+1`) | high pool → `close[t+1] < pool_high`; low pool → `close[t+1] > pool_low` (close back **inside**) | The false-break signature; `t+1` doubles as the reversal-bar confirmation. |
-| Entry               | **`open[t+2]`**, fading the sweep (high pool → short `side=-1`; low pool → long `side=+1`) | Signal completes at `close[t+1]`; fill next bar's open. Matches `open[t+1]` convention shifted by the 2-bar confirm. |
-| One event per pool  | first qualifying sweep-reclaim per side per pool per trading day | Avoids same-level pile-on; mirrors prior studies' "one per side per day". |
-| Risk unit **1R**    | `3 × ATR(300)` (Wilder, `M.atr(bars, 300)`), frozen at the **entry bar** | User's "same risk as before" — identical to the continuation study. |
-| Stop                | `entry ∓ 1R` (short → `entry + 1R`, long → `entry − 1R`) | Frozen bracket, not the sweep bar's extreme. |
-| Target              | `entry ± k·1R`, `k ∈ {2, 3}` | 1:2–1:3 reward. |
-| Exit priority       | **stop checked before target** on every bar (worst case) | Mirrors `walk_continuation_trades`; a bar spanning both books the loss. |
-| Holding             | intraday only: resolve the bracket within the trading day, else **forced flat at the last bar of the day**; no entry if the fill bar is inside `FLAT_BUFFER_BARS = 6` of day end | User's "intraday-only, flat at day end". |
-| Cost                | `config.COST_PER_SIDE` per side; net EV in bps (log-return space), re-checked at `config.COST_STRESS_MULT = 2×` | Repo MGC cost model, unchanged. |
-| Warm-up             | skip any bar where `ATR(300)` or `ATR(14)` is NaN | No trade on an undefined risk unit / tolerance. |
+> **Universal risk condition.** The risk unit `1R = 3 × ATR(300)` frozen at the entry bar — together
+> with the cost model (`config.COST_PER_SIDE`, log-space bps), **stop-checked-before-target** worst-case
+> resolution, and **forced flat at the trading-day end** — is not a study-local knob. It is the
+> repo-wide standard for **every** hypothesis study (established by the continuation study and binding
+> on all future ones), so EV, R-multiples and hit rates stay directly comparable across hypotheses.
+> A new study may only change the *trigger* and the *reward multiple k*, never the risk unit.
+
+| Knob                          | Value                                                                                                                                                                            | Source / rationale                                                                                                                    |
+|-------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------|
+| Swing pivot                   | `market_structure.swings(bars, k=3)` → confirmed pivot stream                                                                                                                    | Reuses the leak-tested detector; `last_swing_high/last_swing_low` are knowable at `pivot_index + k`, never before.                    |
+| Liquidity pool                | ≥ 2 confirmed same-side pivots whose prices lie within `τ = 0.25 · ATR(14)` of each other, formed within the trailing **one trading day** (≤ 276 bars) of the sweep bar          | ICT "equal highs/lows" = clustered stops. ATR-scaled tolerance is regime-aware.                                                       |
+| Pool level                    | swept-high pool = the **max** pivot in the cluster (resistance); swept-low pool = the **min** pivot (support)                                                                    | The obvious resting-stop line beyond which liquidity sits.                                                                            |
+| Causal gate                   | all constituent pivots of the pool must be **confirmed by the sweep bar** (`pivot_index + k ≤ sweep_bar`)                                                                        | No future information in level construction.                                                                                          |
+| Sweep (bar `t`)               | a same-side pool is **taken**: high pool → `high[t] > pool_high`; low pool → `low[t] < pool_low` (strict)                                                                        | The raid that trips stops beyond the level.                                                                                           |
+| Reclaim / confirm (bar `t+1`) | high pool → `close[t+1] < pool_high`; low pool → `close[t+1] > pool_low` (close back **inside**)                                                                                 | The false-break signature; `t+1` doubles as the reversal-bar confirmation.                                                            |
+| Entry                         | **`open[t+2]`**, fading the sweep (high pool → short `side=-1`; low pool → long `side=+1`)                                                                                       | Signal completes at `close[t+1]`; fill next bar's open. Matches `open[t+1]` convention shifted by the 2-bar confirm.                  |
+| One event per pool            | first qualifying sweep-reclaim per side per pool per trading day                                                                                                                 | Avoids same-level pile-on; mirrors prior studies' "one per side per day".                                                             |
+| Risk unit **1R**              | `3 × ATR(300)` (Wilder, `M.atr(bars, 300)`), frozen at the **entry bar**                                                                                                         | **Universal condition across all hypothesis studies** (set by the continuation study) — not tunable per study; keeps EV/R comparable. |
+| Stop                          | `entry ∓ 1R` (short → `entry + 1R`, long → `entry − 1R`)                                                                                                                         | Frozen bracket, not the sweep bar's extreme.                                                                                          |
+| Target                        | `entry ± k·1R`, `k ∈ {2, 3}`                                                                                                                                                     | 1:2–1:3 reward.                                                                                                                       |
+| Exit priority                 | **stop checked before target** on every bar (worst case)                                                                                                                         | Universal condition (see note above); mirrors `walk_continuation_trades` — a bar spanning both books the loss.                        |
+| Holding                       | intraday only: resolve the bracket within the trading day, else **forced flat at the last bar of the day**; no entry if the fill bar is inside `FLAT_BUFFER_BARS = 6` of day end | User's "intraday-only, flat at day end".                                                                                              |
+| Cost                          | `config.COST_PER_SIDE` per side; net EV in bps (log-return space), re-checked at `config.COST_STRESS_MULT = 2×`                                                                  | Repo MGC cost model — **universal across studies**, unchanged.                                                                        |
+| Warm-up                       | skip any bar where `ATR(300)` or `ATR(14)` is NaN                                                                                                                                | No trade on an undefined risk unit / tolerance.                                                                                       |
 
 ## 2. Study object: the path-aware sweep-fade trade
 

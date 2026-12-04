@@ -85,9 +85,11 @@ positive net of cost, statistically significant, or stable across folds.
 - **Condition the sweep.** A raw sweep is ~coin-flip; any residual edge likely lives in *which*
   sweeps (killzone timing, sweep magnitude in ATR, higher-timeframe trend alignment). Each is a new
   pre-registered, logged trial — not a poked sub-cell of this one.
-- **Widen the payoff asymmetry.** k=3 (+0.93 bps) beats k=2 (−0.03) — the reversal is slow, so the
-  fixed 1R stop is cutting winners early. A structural/wider stop or trail trades ruin for hit-rate;
-  sweep as logged trials only.
+- **Extend the reward multiple.** k=3 (+0.93 bps) beats k=2 (−0.03) — the reversal is slow, so the
+  fixed 1R stop is cutting winners early. Under the universal 1R = 3×ATR(300) risk rule the stop is
+  frozen and **not** a knob, so the only lever is a larger target multiple `k` (e.g. k ∈ {4, 5}) to
+  give the move room. That is a pure `k`-grid extension, logged as new trials — not a wider/trailing
+  stop.
 - **Short-only lean.** Both the positive EV cells (fade/k3, primary/short +0.57) skew short — worth a
   separate directional hypothesis, not a post-hoc carve of this null.
 

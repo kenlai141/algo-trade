@@ -41,6 +41,7 @@ SPECS: dict[str, tuple[str, str]] = {
     "breakout_dist_h": ("momentum", "(close - max(high) over prior 288) / ATR14"),
     "breakout_dist_l": ("momentum", "(close - min(low) over prior 288) / ATR14"),
     "momentum_persistence": ("momentum", "P(up bars) - P(down bars) over 12 bars"),
+    "rsi_14_delta": ("momentum", "rsi_14 - rsi_14[-12]  (RSI change over one hour; makes divergence representable)"),
     # ---- mean reversion
     "dev_day_vwap_atr": ("mean_reversion", "(close - day-anchored VWAP) / ATR14"),
     "z_close_288": ("mean_reversion", "z of close vs rolling 288-bar mean/std"),
@@ -110,6 +111,14 @@ SPECS: dict[str, tuple[str, str]] = {
     "squeeze": ("structure", "1 if NR7 and range percentile < 0.20"),
     "range_pctile": ("structure", "percentile rank of bar range over 20 days"),
     "or_width_atr": ("structure", "opening-range width / its 20-day mean, prior days only"),
+    # ---- prior-day range levels (spec 2026-12-06 §2a/§2b)
+    "dist_prev_high_atr": ("structure", "(previous trading day high - close) / ATR14"),
+    "dist_prev_low_atr": ("structure", "(close - previous trading day low) / ATR14"),
+    "broke_prev_high_today": ("structure", "1 once today's running high has exceeded the prior day's high; latches within the day"),
+    "broke_prev_low_today": ("structure", "1 once today's running low has broken below the prior day's low; latches within the day"),
+    "prev_high_break_progress": ("structure", "within-day progress (0-1) since today's first prior-day-high take-out; 0 until it happens"),
+    "prev_range_atr": ("structure", "(prior day high - prior day low) / ATR14"),
+    "dist_prev_high_delta": ("structure", "dist_prev_high_atr - dist_prev_high_atr[-6], same trading day only"),
     # ---- session / calendar
     "sin_tod": ("session", "sin(2pi * HKT minute of day / 1440)"),
     "cos_tod": ("session", "cos(2pi * HKT minute of day / 1440)"),
@@ -300,6 +309,11 @@ def _momentum(df: pd.DataFrame, out: pd.DataFrame) -> None:
     out["breakout_dist_l"] = (c - ll) / a
     up = (out["tsm_1"] > 0).rolling(12, min_periods=12).mean()
     out["momentum_persistence"] = up - (1 - up)
+    # RSI velocity (spec §2b). The level alone cannot express divergence -- price making a
+    # new high while RSI makes a lower one -- because a tree reads one row per bar and cannot
+    # difference a series itself. No day mask: RSI is one continuous Wilder recursion across
+    # days, so a lookback that crosses the boundary is still measuring the same indicator.
+    out["rsi_14_delta"] = out["rsi_14"] - out["rsi_14"].shift(12)
 
 
 def _mean_reversion(df: pd.DataFrame, out: pd.DataFrame) -> None:
@@ -442,6 +456,50 @@ def _structure(df: pd.DataFrame, out: pd.DataFrame) -> None:
     orng = MS.opening_range(df, minutes=30)
     rel = orng["or_width"] / orng["or_width"].rolling(20, min_periods=5).mean()
     out["or_width_atr"] = _daily_to_bars(df, rel.shift(1)).where(df["bar_of_day"] >= 6)
+
+    # ---- prior-day range levels (spec 2026-12-06 §2a/§2b) --------------------------
+    # These are the levels the one supported finding in this repo trades (prior-day-high
+    # break continuation). `breakout_dist_h` above is a *rolling* 288-bar extreme that
+    # slides continuously; yesterday's session ceiling is a different object that resets
+    # at the day boundary. Shifting the daily max/min by one day means a session can only
+    # ever see the session before it -- never its own running extreme, never a future one.
+    gd = df.groupby("trading_day", sort=True)
+    prev_hi = _daily_to_bars(df, gd["high"].max().shift(1))
+    prev_lo = _daily_to_bars(df, gd["low"].min().shift(1))
+    a14 = MS.atr(df, 14).replace(0.0, np.nan)
+    out["dist_prev_high_atr"] = (prev_hi - df["close"]) / a14
+    out["dist_prev_low_atr"] = (df["close"] - prev_lo) / a14
+
+    # Latching take-out flags, built from the intraday running extreme so the flag says
+    # "the level has been breached at some point up to now", not "is breached on this bar".
+    took_hi = (gd["high"].cummax() > prev_hi) & prev_hi.notna()
+    took_lo = (gd["low"].cummin() < prev_lo) & prev_lo.notna()
+    out["broke_prev_high_today"] = took_hi.astype("float64").where(prev_hi.notna())
+    out["broke_prev_low_today"] = took_lo.astype("float64").where(prev_lo.notna())
+
+    # bar_of_day is day-relative, so subtracting the moment of the FIRST take-out gives the
+    # age of the break within the session. The cumsum guard matters: `.where(took_hi)` alone
+    # leaves a value at every breached bar, so ffill never propagates and the age collapses
+    # to 0 everywhere the level is broken. Expressed as a fraction of the day rather than a
+    # raw bar count: the unnormalised age is NaN on the ~60% of bars before any break, which
+    # the stationarity gate (MAX_NAN_PCT) cannot keep; 0 means "not broken yet", the latching
+    # flag above separates that from "broke at the last bar", and the day's length scales
+    # out so holidays and short sessions age alike.
+    bod = df["bar_of_day"]
+    first_hit = took_hi & (took_hi.groupby(df["trading_day"]).cumsum() == 1)
+    age = bod.where(first_hit).groupby(df["trading_day"]).ffill().rsub(bod.astype("float64"))
+    bars_in_day = gd["bar_of_day"].transform("max") + 1
+    out["prev_high_break_progress"] = (age / bars_in_day).fillna(0.0).where(prev_hi.notna())
+    out["prev_range_atr"] = (prev_hi - prev_lo) / a14
+
+    # Speed of approach (spec §2b), differenced in USD and divided by ATR ONCE. Differencing
+    # the already-normalised distance instead would put the level over two different ATRs:
+    # with price ~3000 and ATR ~10, that overnight-looking term has ~100x the variance of the
+    # move itself, so the column would mostly report ATR drift rather than approach speed.
+    # Masked to a same-day lookback because prev_high itself resets at the day boundary.
+    gap_hi = prev_hi - df["close"]
+    same_day_6 = df["trading_day"].eq(df["trading_day"].shift(6))
+    out["dist_prev_high_delta"] = ((gap_hi - gap_hi.shift(6)) / a14).where(same_day_6)
 
 
 def _session(df: pd.DataFrame, out: pd.DataFrame) -> None:

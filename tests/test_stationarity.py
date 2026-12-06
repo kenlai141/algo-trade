@@ -9,8 +9,9 @@ import pandas as pd
 import pytest
 
 from alpharesearch.stationarity import (
-    TRANSFORMS, adf_p, apply_selected, apply_transform, choose_d, frac_diff,
-    frac_diff_weights, is_stationary, kpss_p, select_transform, stationarity_report,
+    MAX_NAN_PCT, RATIO_TRANSFORMS, TRANSFORMS, adf_p, apply_selected, apply_transform,
+    choose_d, frac_diff, frac_diff_weights, is_stationary, kpss_p, select_transform,
+    stationarity_report, stationarity_row,
 )
 
 
@@ -178,3 +179,77 @@ def test_apply_selected_output_is_stationary_where_claimed(feats, labels):
         s = out[name].dropna()
         if len(s) > 500:
             assert isinstance(s, pd.Series)
+
+
+# ------------------------------------------- picker guards (fix 2026-12-06)
+# A ratio transform (log of a level over a level) is defined only for a level series.
+# The picker used to judge candidates by stationarity and IC alone, so a signed or
+# sparse feature could win on IC while the transform itself deleted most of the
+# series - dist_to_year_high shipped kept=True at 91% NaN. These tests bind the two
+# missing guards: a positivity precondition for ratio transforms, and a NaN budget.
+
+
+def test_ratio_transforms_are_declared():
+    assert "log_ret" in RATIO_TRANSFORMS
+    assert "pct_change" in RATIO_TRANSFORMS
+    assert "diff" not in RATIO_TRANSFORMS      # a difference is defined at any sign
+    assert isinstance(MAX_NAN_PCT, float) and 0.0 < MAX_NAN_PCT < 1.0
+
+
+def test_picker_rejects_ratio_transform_on_a_signed_series(rng):
+    """A sign-crossing series that's already stationary: log_ret can survive the
+    >=500-values floor on its positive runs, but must never be selectable."""
+    x = pd.Series(np.sin(np.arange(6000) / 50.0) + rng.standard_normal(6000) * 0.01)
+    lab = x.shift(-3)
+    chosen, transformed, info = select_transform(x, 200, None, lab)
+    assert chosen not in RATIO_TRANSFORMS, f"{chosen} on a sign-crossing series"
+
+
+def test_picker_rejects_ratio_transform_when_it_deletes_the_series(rng):
+    """A level series with 90% missing: even where values are positive, a transform
+    that leaves 90% NaN is not a transform, it is data destruction."""
+    idx = np.arange(6000)
+    x = pd.Series(np.where(idx % 10 == 0, 100.0 + rng.random(6000), np.nan))
+    lab = pd.Series(rng.standard_normal(6000))
+    chosen, transformed, info = select_transform(x, 200, None, lab)
+    assert chosen not in RATIO_TRANSFORMS
+    if info["stationary"]:
+        assert transformed.isna().mean() <= MAX_NAN_PCT + 1e-9
+
+
+def test_picker_still_allows_log_ret_for_a_genuine_positive_level(rng):
+    """The guards must not strand the legitimate use case: a positive trending level
+    (the module's own motivation - XAUUSD rose ~113% in-sample) stays usable."""
+    x = pd.Series(100.0 + rng.standard_normal(6000).cumsum()).abs() + 1.0
+    assert (x > 0).mean() > 0.95
+    lab = x.shift(-3)
+    cands = {k: apply_transform(x, k, 200, None) for k in RATIO_TRANSFORMS}
+    assert any(c.notna().sum() >= 500 for c in cands.values())
+    chosen, transformed, info = select_transform(x, 200, None, lab)
+    assert chosen in TRANSFORMS
+    if info["stationary"]:
+        assert transformed.isna().mean() <= MAX_NAN_PCT + 1e-9
+
+
+def test_stationarity_row_never_keeps_a_gutted_feature():
+    """`kept=True` with most values NaN is the exact bug that shipped. A row may
+    report a high nan_pct (sparse raw feature, honest transform) but then kept is
+    False - the two flags must never disagree."""
+    idx = np.arange(6000)
+    x = pd.Series(np.where(idx % 7 == 0, 50.0 + np.sin(idx / 300.0), np.nan))
+    lab = pd.Series((idx % 7 == 0).astype(float) * np.sin(idx / 300.0))
+    row = stationarity_row("sparse_level", x, lab, window=200)
+    if row["kept"]:
+        assert row["nan_pct_after"] <= MAX_NAN_PCT + 1e-9, row
+
+
+def test_kept_features_on_real_data_respect_the_nan_budget(feats, labels):
+    """Contract over the whole real registry: whatever the new picker keeps must be
+    within the declared NaN budget (subsampled like the other selection tests)."""
+    lab = labels["label_15m"]
+    sub = feats.iloc[:6000]
+    kept_rows = [(n, stationarity_row(n, sub[n], lab.reindex(sub.index), window=200))
+                 for n in sub.columns]
+    offenders = {n: (r["transform"], r["nan_pct_after"]) for n, r in kept_rows
+                 if r["kept"] and r["nan_pct_after"] > MAX_NAN_PCT + 1e-9}
+    assert not offenders, f"kept=True but over budget: {offenders}"

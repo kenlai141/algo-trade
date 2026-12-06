@@ -122,6 +122,18 @@ def apply_transform(s: pd.Series, kind: str, window: int = config.ZSCORE_WINDOW,
 
 TRANSFORMS = ("none", "diff", "log_ret", "pct_change", "zscore", "rank", "atr_norm")
 
+# Transforms that divide the series by its own lag: defined only for a level series
+# that is almost always positive (price, volume). A signed or zero-crossing feature
+# leaves them valid on perhaps a third of bars - see select_transform's guard.
+RATIO_TRANSFORMS = ("log_ret", "pct_change")
+
+# Fraction of values a candidate transform may leave undefined and still be
+# selectable; also the budget a kept feature reports in nan_pct_after.
+MAX_NAN_PCT = float(getattr(config, "STATIONARITY_MAX_NAN_PCT", 0.30))
+
+# A ratio transform is only judged if this share of the series is strictly positive.
+MIN_POSITIVE_SHARE = 0.95
+
 
 # ----------------------------------------------------- fractional differentiation
 def frac_diff_weights(d: float, threshold: float = 1e-6, max_w: int = 4000) -> np.ndarray:
@@ -197,15 +209,27 @@ def select_transform(s: pd.Series, window: int, atr: pd.Series | None,
 
     Order matters: a transform that maximises IC but leaves a unit root is exactly
     the trap this module exists to avoid, so stationarity is a filter, not a term.
+    Two further filters guard the candidates themselves (fix 2026-12-06): a ratio
+    transform (log_ret/pct_change) is only judged for a series that is a level in
+    disguise - strictly positive on >= MIN_POSITIVE_SHARE of its bars - because on a
+    signed or sparse series it survives only on fragments yet can still win on IC and
+    delete most of the feature (dist_to_year_high shipped kept=True at 91% NaN); and
+    no candidate may leave more than MAX_NAN_PCT of the series undefined.
     When nothing is stationary, `stationary` is reported False and the caller must
     drop the feature.
     """
+    x = s.replace([np.inf, -np.inf], np.nan)
+    positive_share = float((x > 0).sum() / max(int(x.notna().sum()), 1))
     rows = {}
     for kind in candidates:
         if kind == "atr_norm" and atr is None:
             continue
+        if kind in RATIO_TRANSFORMS and positive_share < MIN_POSITIVE_SHARE:
+            continue
         t = apply_transform(s, kind, window, atr).replace([np.inf, -np.inf], np.nan)
         if t.notna().sum() < 500:
+            continue
+        if float(t.isna().mean()) > MAX_NAN_PCT:
             continue
         rows[kind] = {"ic": abs(_ic(t, label)), "stationary": is_stationary(t)}
     ok = {k: v for k, v in rows.items() if v["stationary"]}
@@ -244,7 +268,10 @@ def stationarity_row(name: str, s: pd.Series, label: pd.Series,
         "ic_raw": round(_ic(s, label), 4),
         "ic_after": round(_ic(transformed, label), 4),
         "nan_pct_after": round(float(transformed.isna().mean()), 3),
-        "kept": bool(info.get("stationary", False)),
+        # kept is the conjunction of "a stationary transform exists" and the row
+        # honouring the NaN budget - the two flags must never disagree
+        "kept": bool(info.get("stationary", False))
+        and float(transformed.isna().mean()) <= MAX_NAN_PCT,
     }
 
 

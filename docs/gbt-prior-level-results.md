@@ -1,0 +1,112 @@
+# GBT Prior-Level Signal Baseline — Negative Finding (2026-12-07)
+
+**Status:** Accepted null result. A gradient-boosted tree trained on the full stationary feature
+frame — including the eight new prior-high/prior-low level and velocity columns — carries **no
+positive expected value** on XAUUSD M5 net of MGC cost under the universal 3×ATR(300) bracket. The
+model does not beat its own shuffled-label null, and the mode-inversion control *out-signs* it: the
+learned direction is not just absent, it is mildly backwards.
+Design: [gbt-prior-level-signal-design.md](superpowers/specs/2026-12-06-gbt-prior-level-signal-design.md) ·
+Runner: [`scripts/gbt_signal_study.py`](../scripts/gbt_signal_study.py) ·
+Tests: [`tests/test_gbt_signal_study.py`](../tests/test_gbt_signal_study.py)
+
+The hypothesis (§0: prior levels are decision-relevant and their interaction with context —
+compression, session, range width — carries EV no single feature expresses) and the exact trade
+definition (score crosses a train-calibrated hurdle → enter `open[t+1]`, frozen 1R = 3×ATR(300),
+target k·R, stop checked before target, flat at the trading-day end) live in §0–§4 of the spec and
+are implemented verbatim in the runner — not restated here.
+
+## Setup
+
+| Item            | Value                                                                                                                            |
+|-----------------|----------------------------------------------------------------------------------------------------------------------------------|
+| Data            | `data_cache/bars.parquet` — 132,671 bars, 491 trading days, XAUUSD M5 (naive HKT)                                                |
+| Model           | `HistGradientBoostingRegressor`, fixed hyperparameters (no search), `early_stopping` on a tail slice of the **train** window only |
+| X               | 110 stationarity-kept registry columns (`SPECS` declares 111; `or_width_atr` gated out). Selected from `SPECS ∩ kept`, never the parquet frame wholesale (`datetime` excluded) |
+| y               | `label_60m` = forward open→open log return over 12 M5 bars, same-day truncated; `LABEL_HORIZONS = {30m, 60m, 120m}`             |
+| Score           | out-of-fold prediction, z-scored on the **train** window only                                                                     |
+| Trigger         | long above / short below a `signals.curve_threshold` hurdle fitted with `calib_end =` last training bar (traded segment never seen) |
+| Risk            | 1R = `3 × ATR(300)` frozen at entry (identical to the continuation/ICT studies)                                                  |
+| Exit            | target = `entry ± k·R`, k ∈ {2, 3}; stop = `entry ∓ 1R`; **stop checked before target**; flat at day end; no entry within `FLAT_BUFFER_BARS = 6` |
+| Cost            | `COST_PER_SIDE` = $0.19/oz per side; net EV in bps (log space); re-checked at `COST_STRESS_MULT = 2×`                             |
+| Controls        | shuffled-label null (retrain on permuted targets) · mode-inversion (mirror the side)                                            |
+| Validation      | 6-fold purged walk-forward EV sign-consistency (`STABILITY_MIN_SIGN_CONSISTENCY = 0.60`) + Deflated Sharpe (`> 0.5`) at `config.TRIALS = 2` |
+
+## Results (`scripts/gbt_signal_study.py`)
+
+**Reward grid (primary = 60m, both sides, 1× cost):**
+
+| Cut          | n     | EV net (bps) | target-reach | avg R   | median hold | flat share |
+|--------------|-------|--------------|--------------|---------|-------------|------------|
+| primary/k2   | 2,919 | **−1.71**    | 0.270        | −0.063  | 21          | 0.116      |
+| primary/k3   | 2,173 | **−2.08**    | 0.169        | −0.069  | 26          | 0.164      |
+
+**Matched controls (k=2):**
+
+| Cut                    | n     | EV net (bps) | target-reach | avg R   | median hold |
+|------------------------|-------|--------------|--------------|---------|-------------|
+| primary/k2 (real)      | 2,919 | −1.71        | 0.270        | −0.063  | 21          |
+| inversion (C1)         | 2,941 | **−0.72**    | 0.287        | −0.017  | 20          |
+| shuffled-label null (C2)| 3,170 | **−1.39**   | 0.271        | −0.060  | 21          |
+
+Cost stress on the headline: **−2.86 bps** at 2× cost. Deflated-Sharpe detail: trade-Sharpe −0.032,
+**DSR 0.0125** at 2 honest trials; fold EV sign-consistency **0.833 over 6 folds**.
+
+Per-side (transparency, not a gate): primary/k2/long = −2.13 bps (1,467), primary/k2/short = −1.28 bps (1,452).
+
+**Verdict: `supported = False`** — failing clauses (each derived from the numbers above):
+
+1. **Primary EV:** −1.71 bps at k=2, −2.08 bps at k=3 — not positive at either reward multiple.
+2. **Cost stress:** −2.86 bps at 2× cost — the negative EV is not a thin edge cost could preserve.
+3. **Deflated Sharpe:** 0.0125 (trade-Sharpe −0.032) — under 0.5, and deflation is barely engaged at
+   only 2 trials, so this is a genuinely flat result, not a heavily-penalised one.
+4. **Mode-inversion (C1):** trading *against* the model (−0.72 bps) loses **less** than trading with
+   it (−1.71 bps) — the learned sign is backwards, not merely weak.
+5. **Shuffled-label null (C2):** the real signal (−1.71 bps) does **not** beat retraining on permuted
+   targets (−1.39 bps) — this study's most important control fails outright: no learned edge
+   separates from noise.
+6. Fold EV sign-consistency (0.833 over 6 folds) nominally clears 0.60 — but only as agreement on a
+   **negative** number across folds; the model is reliably wrong, not intermittently right.
+
+## Interpretation
+
+1. **The tree found nothing to express.** The one *supported* finding in the repo — prior-day-high
+   break **continuation** (notebook 03 §H, EV ≈ +7 bps, DSR 0.72) — is exactly the AND-structure this
+   model was built to rediscover. At 60m on the full frame it does not reappear: the level columns
+   are diluted across 110 mostly-momentum/trend features already shown null elsewhere in the repo,
+   and the day-end-capped bracket does not hold the continuation long enough to pay for the stop.
+2. **It is worse than a coin flip, not a near-miss.** Both decisive controls fail *backwards* —
+   the inversion book beats the real book, and the shuffled-label book ties it. This is not a real
+   edge trimmed to zero by cost; it is the absence of one, with a slight negative tilt the model
+   confidently fitted to sample noise.
+3. **No horizon/direction rescue.** Both k (2 and 3) lose, both sides lose, and the stressed and
+   undeflated EVs point the same way. Nothing here is a directional carve waiting for the right
+   filter — the whole battery is coherently null.
+4. **Harness integrity.** Every guard matched prior studies and is covered by a test: strictly-causal
+   prior-day levels, `open[t+1]` entry, stop-before-target worst case, day-end flat with buffer, folds
+   that keep train strictly before test (purge + embargo), standardisation on train statistics only,
+   a `curve_threshold` hurdle that never sees the traded segment, and a no-lookahead test that
+   re-scores under future-bar mutation. The null is a finding, not a harness failure.
+
+## Before retrying (if ever)
+
+- **Feed the known event, don't rediscover it.** The continuation trigger is already a clean,
+  supported signal; a focused model restricted to the eight level/velocity columns (plus that event
+  flag) tests whether the tree adds anything *on top of* the one thing that works, instead of
+  burying it in 110 columns. Each narrowing is a new pre-registered, logged trial.
+- **Match the holding to the mechanism.** The surviving edge lived at a *longer* effective hold; here
+  the bracket is capped at the trading-day end. A label/exit that gives the continuation room is a
+  different hypothesis, not a poked sub-cell of this one.
+- **Extend `k` only.** Under the universal 1R = 3×ATR(300) rule the stop is frozen and **not** a
+  knob, so the only lever is a larger target multiple. The k-grid already shows the trend (k=3 is
+  worse, not better), so this is unlikely to rescue — but it must be a logged trial, never tuning.
+
+## Reproduce
+
+```bash
+.venv/bin/python -c "import sys; sys.path[:0]=['scripts','.']; \
+import importlib.util as u; s=u.spec_from_file_location('gs','scripts/gbt_signal_study.py'); \
+m=u.module_from_spec(s); s.loader.exec_module(m); print(m.run()['verdict'])"
+# requires data_cache/*.parquet current with SPECS (see spec §5): scripts/build_cache.py --force
+# tests:
+.venv/bin/python -m pytest tests/test_gbt_signal_study.py -v
+```

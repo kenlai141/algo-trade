@@ -62,7 +62,9 @@ def add_refs(bars: pd.DataFrame, *, ema_span: int = 250, atr_n: int = 300,
     out["ema250_ref"] = day.map(dlast_ema.shift(1))
     out["atr300_ref"] = day.map(dlast_atr.shift(1))
     slope = (dlast_ema - dlast_ema.shift(1)) / dlast_atr.shift(1)
-    out["ema250_slope_ref"] = day.map(slope)
+    # shift(1) AGAIN: the raw slope is stamped at day d using day d's own closing EMA, so day d
+    # must read slope[d-1] (= (ema[d-1]-ema[d-2])/atr[d-1]) to never see its own bars.
+    out["ema250_slope_ref"] = day.map(slope.shift(1))
     h1 = D.aggregate(out, "60min")
     adx_h1 = M.adx(h1, adx_n).shift(1)
     stamp = (out.index - pd.Timedelta(hours=1)).floor("60min")
@@ -214,7 +216,8 @@ def walk_fib_trades(bars: pd.DataFrame, events: pd.DataFrame, *, k: float,
 
     trades = []
     busy = -1
-    for r in events.itertuples():
+    # walk in temporal order so the no-overlap reduction is "first in time wins" and reproducible
+    for r in events.sort_values("confirm_i").itertuples():
         di = int(r.confirm_i)
         side = float(r.side) * (-1.0 if invert else 1.0)
         ei = di + 1

@@ -54,6 +54,21 @@ def test_add_refs_are_prior_day_and_day_constant():
     assert "adx_14_h1" in bars.columns and "ema250_slope_ref" in bars.columns
 
 
+def test_add_refs_slope_never_sees_own_day():
+    # ema250_slope_ref for a day must be fixed by PRIOR days only: thrashing a day's late
+    # bars must not change that day's own slope value (the prior-day leak guard).
+    base = FIB.add_refs(_ref_frame(), ema_span=20, atr_n=5)
+    d2 = pd.Timestamp("2026-01-03")          # day-0/1 slope are NaN warm-up; day-2 is finite
+    before = base.loc[base["trading_day"] == d2, "ema250_slope_ref"].to_numpy()
+    assert np.isfinite(before).all()
+    mutated = _ref_frame()
+    late = mutated["trading_day"] == d2
+    mutated.loc[late, ["open", "high", "low", "close"]] = 500.0   # spike day-2's own closes
+    after = FIB.add_refs(mutated, ema_span=20, atr_n=5)
+    after = after.loc[after["trading_day"] == d2, "ema250_slope_ref"].to_numpy()
+    assert np.allclose(before, after, equal_nan=True), "slope ref leaked day-2's own bars"
+
+
 # -------------------------------------------------------------------- Task 3: impulses
 def test_asia_impulses_confirmed_pair_geometry():
     # V then rise: a clear swing low at idx 3, swing high later -> one up impulse.

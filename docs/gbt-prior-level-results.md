@@ -17,19 +17,19 @@ are implemented verbatim in the runner — not restated here.
 
 ## Setup
 
-| Item            | Value                                                                                                                            |
-|-----------------|----------------------------------------------------------------------------------------------------------------------------------|
-| Data            | `data_cache/bars.parquet` — 132,671 bars, 491 trading days, XAUUSD M5 (naive HKT)                                                |
-| Model           | `HistGradientBoostingRegressor`, fixed hyperparameters (no search), `early_stopping` on a tail slice of the **train** window only |
-| X               | 110 stationarity-kept registry columns (`SPECS` declares 111; `or_width_atr` gated out). Selected from `SPECS ∩ kept`, never the parquet frame wholesale (`datetime` excluded) |
-| y               | `label_60m` = forward open→open log return over 12 M5 bars, same-day truncated; `LABEL_HORIZONS = {30m, 60m, 120m}`             |
-| Score           | out-of-fold prediction, z-scored on the **train** window only                                                                     |
-| Trigger         | long above / short below a `signals.curve_threshold` hurdle fitted with `calib_end =` last training bar (traded segment never seen) |
-| Risk            | 1R = `3 × ATR(300)` frozen at entry (identical to the continuation/ICT studies)                                                  |
-| Exit            | target = `entry ± k·R`, k ∈ {2, 3}; stop = `entry ∓ 1R`; **stop checked before target**; flat at day end; no entry within `FLAT_BUFFER_BARS = 6` |
-| Cost            | `COST_PER_SIDE` = $0.19/oz per side; net EV in bps (log space); re-checked at `COST_STRESS_MULT = 2×`                             |
-| Controls        | shuffled-label null (retrain on permuted targets) · mode-inversion (mirror the side)                                            |
-| Validation      | 6-fold purged walk-forward EV sign-consistency (`STABILITY_MIN_SIGN_CONSISTENCY = 0.60`) + Deflated Sharpe (`> 0.5`) at `config.TRIALS = 2` |
+| Item       | Value                                                                                                                                                                          |
+|------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Data       | `data_cache/bars.parquet` — 132,671 bars, 491 trading days, XAUUSD M5 (naive HKT)                                                                                              |
+| Model      | `HistGradientBoostingRegressor`, fixed hyperparameters (no search), `early_stopping` on a tail slice of the **train** window only                                              |
+| X          | 110 stationarity-kept registry columns (`SPECS` declares 111; `or_width_atr` gated out). Selected from `SPECS ∩ kept`, never the parquet frame wholesale (`datetime` excluded) |
+| y          | `label_60m` = forward open→open log return over 12 M5 bars, same-day truncated; `LABEL_HORIZONS = {30m, 60m, 120m}`                                                            |
+| Score      | out-of-fold prediction, z-scored on the **train** window only                                                                                                                  |
+| Trigger    | long above / short below a `signals.curve_threshold` hurdle fitted with `calib_end =` last training bar (traded segment never seen)                                            |
+| Risk       | 1R = `3 × ATR(300)` frozen at entry (identical to the continuation/ICT studies)                                                                                                |
+| Exit       | target = `entry ± k·R`, k ∈ {2, 3}; stop = `entry ∓ 1R`; **stop checked before target**; flat at day end; no entry within `FLAT_BUFFER_BARS = 6`                               |
+| Cost       | `COST_PER_SIDE` = $0.19/oz per side; net EV in bps (log space); re-checked at `COST_STRESS_MULT = 2×`                                                                          |
+| Controls   | shuffled-label null (retrain on permuted targets) · mode-inversion (mirror the side)                                                                                           |
+| Validation | 6-fold purged walk-forward EV sign-consistency (`STABILITY_MIN_SIGN_CONSISTENCY = 0.60`) + Deflated Sharpe (`> 0.5`) at `config.TRIALS = 2`                                    |
 
 ## Results (`scripts/gbt_signal_study.py`)
 
@@ -42,11 +42,11 @@ are implemented verbatim in the runner — not restated here.
 
 **Matched controls (k=2):**
 
-| Cut                    | n     | EV net (bps) | target-reach | avg R   | median hold |
-|------------------------|-------|--------------|--------------|---------|-------------|
-| primary/k2 (real)      | 2,919 | −1.71        | 0.270        | −0.063  | 21          |
-| inversion (C1)         | 2,941 | **−0.72**    | 0.287        | −0.017  | 20          |
-| shuffled-label null (C2)| 3,170 | **−1.39**   | 0.271        | −0.060  | 21          |
+| Cut                      | n     | EV net (bps) | target-reach | avg R  | median hold |
+|--------------------------|-------|--------------|--------------|--------|-------------|
+| primary/k2 (real)        | 2,919 | −1.71        | 0.270        | −0.063 | 21          |
+| inversion (C1)           | 2,941 | **−0.72**    | 0.287        | −0.017 | 20          |
+| shuffled-label null (C2) | 3,170 | **−1.39**    | 0.271        | −0.060 | 21          |
 
 Cost stress on the headline: **−2.86 bps** at 2× cost. Deflated-Sharpe detail: trade-Sharpe −0.032,
 **DSR 0.0125** at 2 honest trials; fold EV sign-consistency **0.833 over 6 folds**.

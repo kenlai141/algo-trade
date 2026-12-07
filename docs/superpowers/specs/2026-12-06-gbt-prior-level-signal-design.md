@@ -38,17 +38,17 @@ Bar size, instrument, cost surface and the purged walk-forward protocol are unch
 > engine with no stop and would otherwise not be comparable to the continuation/ICT results.
 > A new study may only change the *trigger* and the reward multiple `k`, never the risk unit.
 
-| Knob                  | Value                                                                                                                                        | Source / rationale |
-|-----------------------|----------------------------------------------------------------------------------------------------------------------------------------------|--------------------|
-| Levels                | previous **trading day** high = `groupby(trading_day).high.max().shift(1)`, low = `...min().shift(1)`, mapped back onto that day's bars        | A day sees the day *before* it, never its own or a future extreme. |
-| Risk unit **1R**      | `3 × ATR(300)` frozen at the **entry bar**                                                                                                     | Universal condition; `add_atr300` reused from the continuation study. |
-| Stop                  | `entry ∓ 1R` (long → `entry − 1R`, short → `entry + 1R`)                                                                                       | **New in this study** — for cross-hypothesis comparability of EV and R-multiples. |
-| Target                | `entry ± k · 1R`, `k ∈ {2, 3}`                                                                                                                 | Same reward axis as the continuation and ICT studies. |
-| Exit priority         | **stop checked before target** on every bar (worst case); a bar spanning both books the loss                                                   | Universal condition, mirrors `walk_continuation_trades`. |
-| Entry                 | `open[t+1]` of the bar whose close decided the signal                                                                                          | `entry_shift >= 1` discipline (`evaluation.backtest` rejects less). |
-| Time exit             | bracket unresolved by the day's last bar → **flat at that close**; no entry inside `FLAT_BUFFER_BARS = 6` of day end                           | Same-day mandate. |
-| Cost                  | `config.COST_PER_SIDE` per side, net EV in bps; re-checked at `config.COST_STRESS_MULT = 2×`                                                    | Universal, unchanged. |
-| Warm-up               | skip any bar where `ATR(300)` or `ATR(14)` is NaN                                                                                               | Never trade on an undefined risk unit. |
+| Knob             | Value                                                                                                                                   | Source / rationale                                                                |
+|------------------|-----------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------|
+| Levels           | previous **trading day** high = `groupby(trading_day).high.max().shift(1)`, low = `...min().shift(1)`, mapped back onto that day's bars | A day sees the day *before* it, never its own or a future extreme.                |
+| Risk unit **1R** | `3 × ATR(300)` frozen at the **entry bar**                                                                                              | Universal condition; `add_atr300` reused from the continuation study.             |
+| Stop             | `entry ∓ 1R` (long → `entry − 1R`, short → `entry + 1R`)                                                                                | **New in this study** — for cross-hypothesis comparability of EV and R-multiples. |
+| Target           | `entry ± k · 1R`, `k ∈ {2, 3}`                                                                                                          | Same reward axis as the continuation and ICT studies.                             |
+| Exit priority    | **stop checked before target** on every bar (worst case); a bar spanning both books the loss                                            | Universal condition, mirrors `walk_continuation_trades`.                          |
+| Entry            | `open[t+1]` of the bar whose close decided the signal                                                                                   | `entry_shift >= 1` discipline (`evaluation.backtest` rejects less).               |
+| Time exit        | bracket unresolved by the day's last bar → **flat at that close**; no entry inside `FLAT_BUFFER_BARS = 6` of day end                    | Same-day mandate.                                                                 |
+| Cost             | `config.COST_PER_SIDE` per side, net EV in bps; re-checked at `config.COST_STRESS_MULT = 2×`                                            | Universal, unchanged.                                                             |
+| Warm-up          | skip any bar where `ATR(300)` or `ATR(14)` is NaN                                                                                       | Never trade on an undefined risk unit.                                            |
 
 Because the bracket *resolves* the trade, **hysteresis and the bracket are mutually exclusive**
 exits. This study therefore uses the bracket as the exit and drops the hysteresis band; the
@@ -63,14 +63,14 @@ tests (`test_no_future_information`, truncation-reproducibility) cover them for 
 
 ### 2a. The levels
 
-| Feature | Formula (causal) | Sign convention |
-|---------|------------------|-----------------|
-| `dist_prev_high_atr` | `(prev_high − close) / ATR14` | `> 0` price below yesterday's high (room left); `<= 0` level taken |
-| `dist_prev_low_atr` | `(close − prev_low) / ATR14` | `> 0` price above yesterday's low; `<= 0` level taken |
-| `broke_prev_high_today` | `1.0` once the **running** intraday `cummax(high)` has exceeded `prev_high`, else `0.0` | latching, one-way within a day |
-| `broke_prev_low_today` | `1.0` once the running intraday `cummin(low)` has broken below `prev_low`, else `0.0` | latching, one-way within a day |
+| Feature                    | Formula (causal)                                                                                                                                                                       | Sign convention                                                                                                                       |
+|----------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------|
+| `dist_prev_high_atr`       | `(prev_high − close) / ATR14`                                                                                                                                                          | `> 0` price below yesterday's high (room left); `<= 0` level taken                                                                    |
+| `dist_prev_low_atr`        | `(close − prev_low) / ATR14`                                                                                                                                                           | `> 0` price above yesterday's low; `<= 0` level taken                                                                                 |
+| `broke_prev_high_today`    | `1.0` once the **running** intraday `cummax(high)` has exceeded `prev_high`, else `0.0`                                                                                                | latching, one-way within a day                                                                                                        |
+| `broke_prev_low_today`     | `1.0` once the running intraday `cummin(low)` has broken below `prev_low`, else `0.0`                                                                                                  | latching, one-way within a day                                                                                                        |
 | `prev_high_break_progress` | within-day progress since the first take-out: `0` before it, `(bar_of_day − break_bar + 1) / bars_in_day` after, so the column is defined on every bar of every day with a prior level | freshness of the break (re-encoded 2026-12-07: the raw bar-age was NaN on ~60% of bars and failed the stationarity gate's NaN budget) |
-| `prev_range_atr` | `(prev_high − prev_low) / ATR14` | yesterday's width: the regime context, not a trigger |
+| `prev_range_atr`           | `(prev_high − prev_low) / ATR14`                                                                                                                                                       | yesterday's width: the regime context, not a trigger                                                                                  |
 
 `prev_range_atr` and the two `dist_prev_*` features have a **day-constant numerator** and a
 live per-bar denominator — so the ratio varies intraday *only* through ATR14. That is the property
@@ -83,10 +83,10 @@ indicator changed over a period" only exists if it is pre-computed as a column. 
 say *where* a level is; they cannot say that price is **closing on it** versus **drifting into it
 over hours**, which is a different trade. Two velocity columns are therefore added, and no more:
 
-| Feature | Formula (causal) | Family | Note |
-|---------|------------------|--------|------|
+| Feature                | Formula (causal)                                                                                       | Family    | Note                                                                                                    |
+|------------------------|--------------------------------------------------------------------------------------------------------|-----------|---------------------------------------------------------------------------------------------------------|
 | `dist_prev_high_delta` | `dist_prev_high_atr[t] − dist_prev_high_atr[t−6]`, **NaN unless bar `t−6` is in the same trading day** | structure | 30-min speed of approach to yesterday's ceiling; `> 0` = distance growing = falling away from the level |
-| `rsi_14_delta` | `rsi_14[t] − rsi_14[t−12]` | momentum | 1-hour change of RSI; with price it makes **divergence** (new high, weaker RSI) representable at all |
+| `rsi_14_delta`         | `rsi_14[t] − rsi_14[t−12]`                                                                             | momentum  | 1-hour change of RSI; with price it makes **divergence** (new high, weaker RSI) representable at all    |
 
 The same-day mask on `dist_prev_high_delta` is load-bearing, not tidiness: `prev_high` **resets at
 the day boundary**, so an unmasked 6-bar difference taken in the first half hour of a session would
@@ -141,13 +141,13 @@ never typed into the report.
 
 ## 5. Files
 
-| Path | Role |
-|------|------|
-| `alpharesearch/features.py` | SPECS entries + `_structure` builder for the six levels |
-| `tests/test_features.py` | six feature tests + registry-membership assertion (written first) |
-| `scripts/gbt_signal_study.py` | owns all scoring: per-fold model fit → out-of-fold score → bracket trades → gates → verdict dict |
-| `tests/test_gbt_signal_study.py` | pure-function tests: fold disjointness, bracket geometry, shuffled-null dominance (loaded by path) |
-| `notebooks/08_gbt_prior_level_signal.ipynb` | rendered report via `nb_build_gbt.py` + `build_gbt_notebook.py` (later step) |
+| Path                                        | Role                                                                                               |
+|---------------------------------------------|----------------------------------------------------------------------------------------------------|
+| `alpharesearch/features.py`                 | SPECS entries + `_structure` builder for the six levels                                            |
+| `tests/test_features.py`                    | six feature tests + registry-membership assertion (written first)                                  |
+| `scripts/gbt_signal_study.py`               | owns all scoring: per-fold model fit → out-of-fold score → bracket trades → gates → verdict dict   |
+| `tests/test_gbt_signal_study.py`            | pure-function tests: fold disjointness, bracket geometry, shuffled-null dominance (loaded by path) |
+| `notebooks/08_gbt_prior_level_signal.ipynb` | rendered report via `nb_build_gbt.py` + `build_gbt_notebook.py` (later step)                       |
 
 Cache note: **`scripts/build_cache.py --force` (≈425 s) is mandatory before this study runs off
 parquet, independent of the six new features.** Audited at spec time, `SPECS` declared 103 columns

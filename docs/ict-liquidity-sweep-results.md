@@ -15,20 +15,20 @@ implemented verbatim in the runner — not restated here.
 
 ## Setup
 
-| Item            | Value                                                                                                                            |
-|-----------------|----------------------------------------------------------------------------------------------------------------------------------|
-| Data            | `data_cache/bars.parquet` — 132,671 bars, 491 trading days, XAUUSD M5 (naive HKT)                                                |
-| Pools           | ≥ 2 same-side **confirmed** pivots (`market_structure.swings`, k=3) within `τ = 0.25·ATR(14)`, within one day (276 bars)         |
-| Level           | high pool = cluster **max** (resistance); low pool = cluster **min** (support); strictly causal (pivot confirmed by sweep bar)   |
-| Sweep           | `high[t] > pool_high` (or `low[t] < pool_low`), strict pierce                                                                     |
-| Reclaim         | `close[t+1]` back **inside** the level (false break); a second close beyond = the continuation case, not a sweep                 |
-| Entry           | `open[t+2]`, fade the sweep (high pool → short, low pool → long); one event per side per (rounded level, day)                    |
-| Risk            | 1R = `3 × ATR(300)` frozen at entry (identical to the continuation study)                                                        |
-| Exit            | target = `entry ± k·R`, k ∈ {2, 3}; stop = `entry ∓ 1R`; **stop checked before target** (worst case); flat at day end            |
-| Cost            | `COST_PER_SIDE` = $0.19/oz; net EV in bps (log space); re-checked at `COST_STRESS_MULT = 2×`                                     |
-| Stage 1         | first-touch `P(+1R before −1R)` on events vs a **deterministic matched-control** base rate (same-day, non-event, no standing pool); gate `p_event > p_base` **and** one-sided `z ≥ 2.0` |
-| Controls        | C1 mode-inversion (join the sweep, mirrored geometry) · C2 base-rate placebo book                                                 |
-| Validation      | 6-fold purged walk-forward EV sign-consistency (`≥ 0.60`) + Deflated Sharpe (`> 0.5`) at honest `config.TRIALS = 4`             |
+| Item       | Value                                                                                                                                                                                   |
+|------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Data       | `data_cache/bars.parquet` — 132,671 bars, 491 trading days, XAUUSD M5 (naive HKT)                                                                                                       |
+| Pools      | ≥ 2 same-side **confirmed** pivots (`market_structure.swings`, k=3) within `τ = 0.25·ATR(14)`, within one day (276 bars)                                                                |
+| Level      | high pool = cluster **max** (resistance); low pool = cluster **min** (support); strictly causal (pivot confirmed by sweep bar)                                                          |
+| Sweep      | `high[t] > pool_high` (or `low[t] < pool_low`), strict pierce                                                                                                                           |
+| Reclaim    | `close[t+1]` back **inside** the level (false break); a second close beyond = the continuation case, not a sweep                                                                        |
+| Entry      | `open[t+2]`, fade the sweep (high pool → short, low pool → long); one event per side per (rounded level, day)                                                                           |
+| Risk       | 1R = `3 × ATR(300)` frozen at entry (identical to the continuation study)                                                                                                               |
+| Exit       | target = `entry ± k·R`, k ∈ {2, 3}; stop = `entry ∓ 1R`; **stop checked before target** (worst case); flat at day end                                                                   |
+| Cost       | `COST_PER_SIDE` = $0.19/oz; net EV in bps (log space); re-checked at `COST_STRESS_MULT = 2×`                                                                                            |
+| Stage 1    | first-touch `P(+1R before −1R)` on events vs a **deterministic matched-control** base rate (same-day, non-event, no standing pool); gate `p_event > p_base` **and** one-sided `z ≥ 2.0` |
+| Controls   | C1 mode-inversion (join the sweep, mirrored geometry) · C2 base-rate placebo book                                                                                                       |
+| Validation | 6-fold purged walk-forward EV sign-consistency (`≥ 0.60`) + Deflated Sharpe (`> 0.5`) at honest `config.TRIALS = 4`                                                                     |
 
 ## Results (`scripts/ict_liquidity_sweep_study.py`)
 
@@ -38,10 +38,10 @@ distinguishable from an unconditional same-day bar.
 
 **Stage 2 — grid (primary = fade, k=2, both sides, 1× cost):**
 
-| Cut          | n     | EV net (bps) | target-reach | avg R | median hold |
-|--------------|-------|--------------|--------------|-------|-------------|
-| fade/k2 (primary) | 1304 | **−0.03** | 0.266 | 0.010 | 28 |
-| fade/k3      | 1304  | +0.93        | 0.176        | 0.036 | 35          |
+| Cut               | n    | EV net (bps) | target-reach | avg R | median hold |
+|-------------------|------|--------------|--------------|-------|-------------|
+| fade/k2 (primary) | 1304 | **−0.03**    | 0.266        | 0.010 | 28          |
+| fade/k3           | 1304 | +0.93        | 0.176        | 0.036 | 35          |
 
 **Matched controls (geometry k=2):**
 

@@ -32,18 +32,18 @@ Prior art this sits against:
 
 ## 1. Design decisions locked in brainstorming
 
-| Knob | Value | Why / consequence |
-|---|---|---|
-| Fibonacci range (impulse) | a **confirmed intraday Asia pivot pair** from `market_structure.swings(k=3)` | The grid forms on an Asia-session leg; the "trade" fires later in Asia once retrace+confirm complete, not at the open. |
-| Trend/vol references | **previous-trading-day** `EMA250` and `ATR(300)`, mapped onto today's bars via `_daily_to_bars(...).shift(1)` | Non-null and fixed from the Asia open; a day never re-values its own references mid-session. Strictly causal. |
-| Trend gate | `adx ≥ 25` **AND** `close > ema250_ref` with `ema250_slope_ref > 0` (short = mirror) | `ema250_slope_ref` is the **day-frozen** slope from §2, not the M5 `ema250_slope` feature. Strictest trend test; sharpens the hypothesis at the cost of event count (§7 caveat (b)). |
-| Retrace depth | pullback into `[0.50, 0.618]·R` (golden pocket) | Deep retrace = strongest continuation setup; the single defensible definition. |
-| Entry trigger | **touch-then-confirm**: first Asia bar closing back beyond the pullback's internal extreme, enter `open[t+1]` | Trades the resumption, not the falling knife — consistent with the repo's continue-not-fade evidence. |
-| Risk unit **1R** | `3 × atr300_ref` (prior-day frozen) | User decision; a documented §1 deviation from the universal "frozen at entry bar" ATR (see §7 caveat (c)). |
-| Reward multiple | `k ∈ {2, 3}` | Same reward axis as continuation/ICT. |
-| Exit priority | **stop checked before target** (worst case) | Universal condition. |
-| Time exit | **flat at trading-day end**; no entry inside `FLAT_BUFFER_BARS = 6` | Repo same-day mandate; carries the GBT caveat (§7 (a)). |
-| Cost | `config.COST_PER_SIDE` per side, net EV in bps; re-checked at `config.COST_STRESS_MULT = 2×` | Universal, unchanged. |
+| Knob                      | Value                                                                                                         | Why / consequence                                                                                                                                                                    |
+|---------------------------|---------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Fibonacci range (impulse) | a **confirmed intraday Asia pivot pair** from `market_structure.swings(k=3)`                                  | The grid forms on an Asia-session leg; the "trade" fires later in Asia once retrace+confirm complete, not at the open.                                                               |
+| Trend/vol references      | **previous-trading-day** `EMA250` and `ATR(300)`, mapped onto today's bars via `_daily_to_bars(...).shift(1)` | Non-null and fixed from the Asia open; a day never re-values its own references mid-session. Strictly causal.                                                                        |
+| Trend gate                | `adx ≥ ADX_gate` **AND** `close > ema250_ref` with `ema250_slope_ref > 0` (short = mirror); **`ADX_gate ∈ {20, 25, 30}`, primary = 25** | `ema250_slope_ref` is the **day-frozen** slope from §2, not the M5 `ema250_slope` feature. A pre-registered 3-value ADX grid, not a search: 20 (looser, more events) / 25 (primary) / 30 (tighter); every arm is a logged trial (§6). |
+| Retrace depth             | pullback into `[0.50, 0.618]·R` (golden pocket)                                                               | Deep retrace = strongest continuation setup; the single defensible definition.                                                                                                       |
+| Entry trigger             | **touch-then-confirm**: first Asia bar closing back beyond the pullback's internal extreme, enter `open[t+1]` | Trades the resumption, not the falling knife — consistent with the repo's continue-not-fade evidence.                                                                                |
+| Risk unit **1R**          | `3 × atr300_ref` (prior-day frozen)                                                                           | User decision; a documented §1 deviation from the universal "frozen at entry bar" ATR (see §7 caveat (c)).                                                                           |
+| Reward multiple           | `k ∈ {2, 3}`                                                                                                  | Same reward axis as continuation/ICT.                                                                                                                                                |
+| Exit priority             | **stop checked before target** (worst case)                                                                   | Universal condition.                                                                                                                                                                 |
+| Time exit                 | **flat at trading-day end**; no entry inside `FLAT_BUFFER_BARS = 6`                                           | Repo same-day mandate; carries the GBT caveat (§7 (a)).                                                                                                                              |
+| Cost                      | `config.COST_PER_SIDE` per side, net EV in bps; re-checked at `config.COST_STRESS_MULT = 2×`                  | Universal, unchanged.                                                                                                                                                                |
 
 ## 2. Reference construction (prior-day, non-null from the open)
 
@@ -69,7 +69,9 @@ Consequences, stated explicitly:
   12-bar M5 `ema250_slope` feature; the gate asks "was the daily EMA rising into today", consistent
   with a day-frozen reference.
 - The ADX gate reuses `features`-style causal ADX (`MS.adx` on completed hourly bars, `shift(1)`),
-  which is non-null early in the session; threshold `25` pre-registered, not tuned.
+  which is non-null early in the session. The cutoff is a pre-registered grid `ADX_GRID = {20, 25,
+  30}` with `PRIMARY_ADX = 25`; the other two arms are logged sensitivity, never a post-hoc search.
+  ADX is a *gate only* (not a risk input), so the grid changes which setups qualify, not the bracket.
 
 ## 3. The Fibonacci setup (all causal, as-of-t)
 
@@ -81,8 +83,9 @@ For each trading day, restricted to bars with `bars["session"] == "asia"`:
    - up-impulse (confirmed swing low → later confirmed swing high) → candidate **long**;
    - down-impulse (confirmed swing high → later confirmed swing low) → candidate **short**.
    - Impulse range `R = swing_hi − swing_lo` (both prices from the confirmed pivots).
-2. **Trend gate** (§1): long requires `adx ≥ 25 AND close > ema250_ref AND ema250_slope_ref > 0`
-   (all three day-frozen per §2); short the mirror. Evaluated on the confirm bar.
+2. **Trend gate** (§1): long requires `adx ≥ ADX_gate AND close > ema250_ref AND ema250_slope_ref > 0`
+   (all three day-frozen per §2; `ADX_gate ∈ {20, 25, 30}`, primary 25); short the mirror. Evaluated
+   on the confirm bar. The gate is re-evaluated per ADX arm, so each threshold is a distinct event set.
 3. **Retrace into the pocket.** After the impulse's second pivot, price must trade back into
    `[0.50·R, 0.618·R]` measured from the impulse's terminal extreme (for a long: the retracement low
    touches below `swing_hi − 0.50·R` but holds above `swing_hi − 0.618·R − tol`; `tol` = a small ATR
@@ -116,9 +119,11 @@ Mirrors `asia_break_continuation_study.walk_continuation_trades` exactly, with `
   follow-through base rate `P(hit target before stop | setup)` vs a matched non-event base rate.
   This is the **testability gate**: if setups `< 20` (Deflated-Sharpe floor) the study reports
   "insufficient events to test" and does **not** loosen the grid to manufacture trades.
-- **Variant grid:** {k=2, k=3} × {long, short, both} → `n_trades`, `ev_net_bps`, `hit_rate`,
-  `avg_r_multiple`, `median_hold_bars`, `flat_share` (headline diagnostic for §7(a)).
-- **Matched-control table:** primary vs C1 inversion vs C2 placebo (primary geometry k=2).
+- **Variant grid:** `adx ∈ {20, 25, 30}` × {k=2, k=3} × {long, short, both} → `n_trades`,
+  `ev_net_bps`, `hit_rate`, `avg_r_multiple`, `median_hold_bars`, `flat_share` (headline diagnostic
+  for §7(a)). The **primary cell is `adx=25, k=2, both`**; every other arm is reported as sensitivity
+  and independently increments `config.TRIALS` (§6).
+- **Matched-control table:** primary vs C1 inversion vs C2 placebo (primary geometry `adx=25, k=2`).
 - **Walk-forward** EV sign-consistency (`evaluation.purged_walk_forward`).
 - **Deflated Sharpe** of the per-trade net-return stream at honest accumulated `config.TRIALS`.
 
@@ -134,7 +139,10 @@ Mirrors `asia_break_continuation_study.walk_continuation_trades` exactly, with `
    no pocket-retrace; the setup must beat the unconditional same-session bar.
 7. **No-lookahead:** an entry decided at bar `t` is unchanged when every bar after `t` is mutated.
 
-Every scored cell (each k, each control) increments `config.TRIALS`; nothing is tuned out-of-sample.
+Every scored cell (each ADX arm, each k, each control) increments `config.TRIALS`; nothing is tuned
+out-of-sample. The verdict is judged on the **single pre-registered primary** (`adx=25, k=2, both`);
+the 20/30 arms are deflation-counted sensitivity, not alternate shots at a pass, so a claim of support
+cannot be manufactured by picking whichever ADX cutoff looks best after the fact.
 A clean null is an acceptable, publishable outcome; the verdict is *derived* from these numbers and
 never typed into the report.
 
@@ -180,9 +188,9 @@ never typed into the report.
 ## 9. Out of scope (YAGNI)
 
 No live/paper execution; no order-book realism beyond worst-case fills; no position sizing or
-volatility targeting; no grid over the ADX threshold, pocket band, ATR window, or stop multiple
-beyond the pre-registered {25}, {50–61.8%}, {300}, {2,3} (any relaxation is a new logged variant,
-not a silent swap); no HMM/regime gating; no Fib *extensions* as targets (exit stays the universal
+volatility targeting; no grid over the pocket band, ATR window, or stop multiple beyond the
+pre-registered {50–61.8%}, {300}, {2,3}, and no ADX cutoff beyond the pre-registered {20, 25, 30}
+(any further value is a new logged variant, not a silent swap); no HMM/regime gating; no Fib *extensions* as targets (exit stays the universal
 bracket); no combining Fib with the other repo signals into one book (that is a separate study).
 
 ## 10. Reproduce (target)
@@ -202,7 +210,8 @@ bracket); no combining Fib with the other repo signals into one book (that is a 
 2. `EMA250` and `ATR(300)` = **previous-trading-day** values, non-null from the Asia open.
 3. Prior-day ATR(300) drives **both** the trend/vol gate and the `1R` risk unit (documented §7(c)
    deviation from the universal entry-bar ATR).
-4. Trend gate = **ADX ≥ 25 AND EMA250 side/slope** (strictest option chosen).
+4. Trend gate = **ADX ≥ ADX_gate AND EMA250 side/slope**, with `ADX_gate` a pre-registered grid
+   {20, 25, 30} (primary 25); the two non-primary arms are logged sensitivity trials.
 5. Retrace = **golden pocket 50–61.8%**.
 6. Trigger = **touch-then-confirm**, enter `open[t+1]`.
 7. Holding = **flat at trading-day end** (user choice over overnight run; §7(a) caveat logged).

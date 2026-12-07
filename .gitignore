@@ -12,3 +12,10 @@ data_cache/
 
 # Notebook execution byproducts
 .ipynb_checkpoints/
+
+# Brainstorming mockups
+.superpowers/
+
+# Annotator session state: which weeks the rotation still owes. The levels themselves
+# (annotations/drawn_levels.csv) ARE tracked - they are hand-drawn data, not a cache.
+annotations/week_queue.json

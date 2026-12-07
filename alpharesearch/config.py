@@ -106,3 +106,17 @@ ORDER_STOP_ATR      = 1.0    # default stop distance, in ATR units
 ORDER_TARGET_ATR    = 2.0    # default target distance, in ATR units (~2R)
 ORDER_MAX_HOLD_BARS = 24     # 2h ceiling; still subject to flat-at-close
 BREAKOUT_TRIGGER    = "prev_high"   # documents the H11 level source
+
+# ------------------------------------------------------- interactive level annotator
+# See docs/superpowers/specs/2026-12-07-level-annotator-design.md
+ANNOTATIONS_DIR = str(ROOT / "annotations")
+DRAWN_LEVELS_PATH = str(ROOT / "annotations" / "drawn_levels.csv")
+WEEK_QUEUE_PATH = str(ROOT / "annotations" / "week_queue.json")
+# A week enters the random rotation only if all five Mon-Fri dates printed bars.
+WEEK_TRADING_DAYS = 5
+# Stored precision, and the identity granularity: (week_start, price) names a level.
+LEVEL_PRICE_DP = 3
+LEVEL_SANDBOX_PCT = 0.10     # a click further than this fraction of the week range is a typo
+DELETE_TOL_PCT = 0.004       # a click within this fraction of a level deletes it
+# A level is a hairline, so a press counts as a grab within this many pixels of it.
+LEVEL_GRAB_TOL_PX = 6

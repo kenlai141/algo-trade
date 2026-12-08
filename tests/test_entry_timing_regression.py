@@ -374,3 +374,21 @@ def test_reward_only_short_symmetry():
     assert tr["exit_reason"].iloc[0] == "target"
     assert tr["exit_px"].iloc[0] < fill                              # short target is below entry
     assert tr["mfe_r"].iloc[0] >= 2.0
+
+
+# ------------------------------------------------- Task 7: comparators table
+def test_comparators_four_rows():
+    bars = _rich_bars(n_days=10, seed=8)
+    ev = _labeled_events(bars)                    # deterministic, labeled (has best_offset)
+    assert len(ev) >= 5
+    pred = pd.Series(ev["best_offset"].to_numpy(float), index=ev.index)   # cheat: pred == oracle
+    comp = R.comparators(bars, ev, pred, k=2.0, seed=0)
+    assert set(comp["comparator"]) == {"predicted", "fixed_naive", "oracle", "random"}
+    for col in ("n", "mean_MFE_R", "reach_2R", "reach_3R", "ev_net_bps", "mean_entry_volpct"):
+        assert col in comp.columns
+    # predicted fed the exact oracle offsets -> the two summary rows must be identical
+    p = comp[comp["comparator"] == "predicted"].iloc[0]
+    o = comp[comp["comparator"] == "oracle"].iloc[0]
+    assert p["n"] == o["n"] and p["ev_net_bps"] == o["ev_net_bps"]
+    assert p["reach_2R"] == o["reach_2R"]
+    assert p["n"] > 0 and o["n"] > 0

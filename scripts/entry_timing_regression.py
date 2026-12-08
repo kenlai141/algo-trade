@@ -408,3 +408,46 @@ def reward_only_trades(bars, events, offsets, *, k, cost_mult=1.0):
     return pd.DataFrame(rows, columns=["setup_i", "entry_i", "side", "entry_px", "exit_i",
                                        "exit_px", "exit_reason", "hold_bars", "mfe_r",
                                        "entry_volpct", "ret_net", "r_multiple"])
+
+
+# ------------------------------------------------- Task 7: comparators table
+def _sum_row(tr, name):
+    """One summary row for a reward-only trade set (all numbers upside-only, NOT tradeable P&L).
+    reach_2R/3R are the fraction of events whose reward-only MFE reached >=2R/>=3R; ev_net_bps is
+    the mean log-return net of round-turn cost, in basis points; mean_entry_volpct tests whether a
+    strategy entered at LOWER volatility than the placebo (a timing-quality signal)."""
+    if not len(tr):
+        return {"comparator": name, "n": 0, "mean_MFE_R": np.nan, "reach_2R": np.nan,
+                "reach_3R": np.nan, "ev_net_bps": np.nan, "mean_entry_volpct": np.nan}
+    return {"comparator": name, "n": int(len(tr)),
+            "mean_MFE_R": round(float(tr["mfe_r"].mean()), 3),
+            "reach_2R": round(float((tr["mfe_r"] >= 2.0).mean()), 3),
+            "reach_3R": round(float((tr["mfe_r"] >= 3.0).mean()), 3),
+            "ev_net_bps": round(float(tr["ret_net"].mean()) * 1e4, 2),
+            "mean_entry_volpct": round(float(tr["entry_volpct"].mean()), 3)}
+
+
+def comparators(bars, events, pred_offset, *, k=PRIMARY_K, cost_mult=1.0, seed=0):
+    """Four entry-timing comparators on the SAME labeled events, all walked reward-only (no stop,
+    day-end capped) at the given target multiple k:
+      * predicted   - the model's out-of-sample offset (NaN burn-in events drop out);
+      * fixed_naive - always enter at setup+1 (the no-skill baseline a trader would default to);
+      * oracle      - the ex-post argmax offset (upper bound, uses future info -> not tradeable);
+      * random      - uniform integer in each event's legal window (seeded placebo).
+    The study's null hypothesis (spec §0) is predicted ~= fixed_naive ~= random; oracle is shown
+    only to bound how much timing headroom even exists."""
+    ev = events.reset_index(drop=True)
+    dend = _day_end_index(bars)
+    out = [
+        _sum_row(reward_only_trades(bars, ev, np.asarray(pred_offset, float)[:len(ev)],
+                                     k=k, cost_mult=cost_mult), "predicted"),
+        _sum_row(reward_only_trades(bars, ev, np.ones(len(ev)), k=k, cost_mult=cost_mult),
+                 "fixed_naive"),
+        _sum_row(reward_only_trades(bars, ev, ev["best_offset"].to_numpy(float), k=k,
+                                     cost_mult=cost_mult), "oracle"),
+    ]
+    rng = np.random.default_rng(seed)
+    rnd = np.array([rng.integers(1, max(2, int(dend[int(s)]) - int(s))) for s in ev["setup_i"]],
+                   dtype=float)
+    out.append(_sum_row(reward_only_trades(bars, ev, rnd, k=k, cost_mult=cost_mult), "random"))
+    return pd.DataFrame(out)

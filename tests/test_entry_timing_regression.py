@@ -420,3 +420,26 @@ def test_run_insufficient_events_is_a_clean_null(monkeypatch):
     assert out["verdict"].get("reason") == "insufficient events (<20)"
     assert set(out) >= {"label_diag", "model_metrics", "comparators", "verdict", "trades"}
     assert R.config.TRIALS == before + 1               # only the label arm counted on the short path
+
+
+# ------------------------------------------------- Task 9: CLI + _report
+def test_cli_parser_and_report(capsys):
+    ap = R._build_parser()
+    a = ap.parse_args(["--study", "gbt", "--lam", "0.0"])
+    assert a.study == "gbt" and a.lam == 0.0 and a.cost_mult == 1.0 and a.all is False
+    b = ap.parse_args(["--all", "--cost-mult", "2.0"])
+    assert b.all is True and b.study is None and b.cost_mult == 2.0
+    # bad study name must be rejected by choices=STUDIES
+    import pytest as _pt
+    with _pt.raises(SystemExit):
+        ap.parse_args(["--study", "nope"])
+    # _report prints each section + the derived verdict, no disk access
+    fake = {"study": "gbt", "lam": 0.5,
+            "label_diag": pd.DataFrame([{"n_events": 5}]),
+            "model_metrics": pd.DataFrame([{"n_scored": 5, "mae": 1.0, "spearman": 0.1}]),
+            "comparators": pd.DataFrame([{"comparator": "predicted", "ev_net_bps": 1.0}]),
+            "trades": pd.DataFrame(), "verdict": {"supported": False}}
+    R._report([fake])
+    printed = capsys.readouterr().out
+    assert "ENTRY-TIME REGRESSION: gbt" in printed
+    assert "supported = False" in printed

@@ -561,3 +561,45 @@ def run(study, lam=PRIMARY_LAM, cost_mult=1.0, *, bars=None, fold_kw=None, seed=
     return {"study": study, "lam": lam, "label_diag": _label_diag(labeled),
             "model_metrics": _model_metrics(y, pred, folds), "comparators": comp,
             "trades": p_trades, "verdict": v}
+
+
+# ------------------------------------------------- Task 9: CLI + report printer
+def _build_parser():
+    """argparse front-end. `--study` runs one setup, `--all` runs all five; both share `--lam`
+    (label penalty) and `--cost-mult`. Neither flag -> all studies (a safe default for a report)."""
+    import argparse
+    ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    ap.add_argument("--study", choices=STUDIES, help="single setup to score")
+    ap.add_argument("--all", action="store_true", help="run all five setups")
+    ap.add_argument("--lam", type=float, default=PRIMARY_LAM, help="vol-penalty on the label objective")
+    ap.add_argument("--cost-mult", type=float, default=1.0, help="round-turn cost multiplier")
+    return ap
+
+
+def _report(outs):
+    """Print each study's label diagnostics, OOS model metrics and the four-comparator table, then
+    the derived verdict. The header restates the reward-only caveat so a printed report can never be
+    mistaken for tradeable P&L."""
+    pd.set_option("display.width", 130)
+    for o in outs:
+        print("=" * 100)
+        print(f"ENTRY-TIME REGRESSION: {o['study']}  lam={o['lam']:g}  "
+              f"(reward-only, NO stop -- upside ceiling, not P&L)")
+        print("=" * 100)
+        for sec in ("label_diag", "model_metrics", "comparators"):
+            df = o.get(sec)
+            if df is not None and len(df):
+                print(f"\n[{sec}]")
+                print(df.to_string(index=False))
+        print(f"\nVERDICT: supported = {o['verdict'].get('supported')}  {o['verdict']}")
+
+
+def main(argv=None):
+    a = _build_parser().parse_args(argv)
+    names = STUDIES if a.all or not a.study else (a.study,)
+    _report([run(s, lam=a.lam, cost_mult=a.cost_mult) for s in names])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

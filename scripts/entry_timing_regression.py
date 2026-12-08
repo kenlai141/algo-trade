@@ -34,7 +34,6 @@ for _p in (str(ROOT), str(ROOT / "scripts")):
 from alpharesearch import config                          # noqa: E402
 from alpharesearch import features as F                    # noqa: E402
 from alpharesearch import market_structure as M           # noqa: E402
-from alpharesearch import evaluation as E                  # noqa: E402
 from asia_break_continuation_study import (               # noqa: E402
     add_atr300, fold_sign_consistency, deflated_strategy_sharpe)
 from asia_breakout_fade_study import (                     # noqa: E402
@@ -104,8 +103,9 @@ def label_best_entry(bars, events, *, lam, atr_col="atr300", vol_col="volpct"):
     Candidate entries e = setup_i+1 .. day_end with bar_from_end[e] >= FLAT_BUFFER_BARS and finite
     atr/vol/open. Reward-only MFE (in 1R = 3*atr[e] units) = (suffix_max_high[e]-open[e])/risk
     (long) or (open[e]-suffix_min_low[e])/risk (short), floored at 0. Objective J(e) =
-    MFE_R(e) - lam*volpct[e]. best_entry = argmax J, ties broken EARLIEST then lower volpct.
-    Empty candidate set -> event dropped."""
+    MFE_R(e) - lam*volpct[e]. best_entry = argmax J; ties broken EARLIEST bar (per plan Task 2 a
+    later bar reaching the same high loses to the earliest -- offset is what we regress). Empty
+    candidate set -> event dropped."""
     o = bars["open"].to_numpy(float)
     h = bars["high"].to_numpy(float)
     l = bars["low"].to_numpy(float)
@@ -434,7 +434,10 @@ def _sum_row(tr, name):
 def comparators(bars, events, pred_offset, *, k=PRIMARY_K, cost_mult=1.0, seed=0):
     """Four entry-timing comparators on the SAME labeled events, all walked reward-only (no stop,
     day-end capped) at the given target multiple k:
-      * predicted   - the model's out-of-sample offset (NaN burn-in events drop out);
+      * predicted   - the model's out-of-sample offset; run() supplies fixed offset 1 for the
+                      burn-in events that got no OOS prediction, so all four comparators are walked
+                      on the SAME event population (a conservative blend that pulls predicted toward
+                      fixed, never the reverse);
       * fixed_naive - always enter at setup+1 (the no-skill baseline a trader would default to);
       * oracle      - the ex-post argmax offset (upper bound, uses future info -> not tradeable);
       * random      - uniform integer in each event's legal window (seeded placebo).

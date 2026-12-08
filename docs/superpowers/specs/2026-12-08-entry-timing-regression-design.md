@@ -38,7 +38,7 @@ Two facts from prior art must be said out loud up front:
 | Risk unit source    | entry-bar `3 × ATR(300)[e]`                                                                                     | Sized at the (variable) entry; a documented §7(f) deviation from fib's day-frozen ATR. |
 | Reward multiples    | reported at **`k ∈ {2, 3}`** (target-reach), same axis as the bracket studies                                  | Connects this experiment back to the `2R/3R` language of gbt/fib/continuation. |
 | Model class         | **Ridge** and **HistGradientBoosting** (scikit-learn), one fit per walk-forward fold                           | Start simple; no new heavy deps; both counted as trials. |
-| Validation          | `evaluation.purged_walk_forward`, `N_FOLDS = 6`, `PURGE_BARS = 12`, `EMBARGO_BARS = 24`                        | Repo leak-safe fold convention, unchanged. |
+| Validation          | event-day-disjoint expanding walk-forward (`_event_folds`), `N_FOLDS = 6`, `MIN_TRAIN_DAYS`, purge/embargo measured in **days** (default 0) | Purpose-built splitter: `evaluation.purged_walk_forward`'s ≥1000-train / ≥200-test **BAR** floor never fires on sparse per-event rows, so we split on the event `trading_day` directly (day-disjointness is the leak guard here — labels never cross a day, features are causal). |
 | Cost                | `config.COST_PER_SIDE` per side, net bps; stress `config.COST_STRESS_MULT = 2×`                                | Universal, unchanged. |
 | DSR gate            | `evaluation.deflated_sharpe` of per-trade net return stream at honest accumulated `config.TRIALS`              | Universal. |
 
@@ -54,8 +54,9 @@ For each event row `(day, setup_i, side)` produced by a setup adapter (§4):
    ```
    (no stop is ever applied — this is pure upside excursion to the day close).
 3. Objective `J(e) = MFE_R(e) − λ · volpct[e]`.
-4. `best_entry = argmax_e J(e)`; **tie-break earliest bar, then lower `volpct`** (mitigates the
-   degenerate flat/monotone case, §7b).
+4. `best_entry = argmax_e J(e)`; **tie-break earliest bar** (a later bar reaching the same high
+   loses to the earliest — the offset is what we regress; mitigates the degenerate flat/monotone
+   case, §7b).
 5. Label `best_offset = best_entry − setup_i` (continuous integer ≥ 0, reported as a float).
    Also retain `oracle_mfe_r = MFE_R(best_entry)` and `oracle_volpct = volpct[best_entry]` for the
    ceiling comparator and the label diagnostics.
@@ -74,10 +75,13 @@ per day, so warm-up is global and the percentile is strictly trailing.
   - **Leak guarantee:** `X` must be bit-identical when any bar after `setup_i` is mutated (§5 test 1).
 - **Target `y`** = `best_offset` (§2). Ex-post by construction; that is fine — the label uses future
   data, the *features* do not.
-- **Model + folds:** split by `trading_day` with `evaluation.purged_walk_forward(trading_day,
-  config.N_FOLDS, purge=config.PURGE_BARS, embargo=config.EMBARGO_BARS)`. Fit Ridge and
-  HistGradientBoosting on the train folds, predict on the held-out fold. No test-day bar appears in
-  training (purge ≥ longest horizon, embargo against slow features).
+- **Model + folds:** split by `trading_day` with the event-day walk-forward (`_event_folds`,
+  `config.N_FOLDS` folds, `config.MIN_TRAIN_DAYS` seed window, optional `purge`/`embargo` in days).
+  This replaces `evaluation.purged_walk_forward` for this study because that helper's BAR-count floor
+  never fires on sparse event rows; disjointness is enforced on event **days**, which is the atomic
+  unit here (labels never cross a day, features are causal). Fit Ridge and
+  HistGradientBoosting on the train days, predict on the held-out test days. No test-day event appears in
+  training.
 - **Accuracy metrics:** MAE and Spearman correlation of predicted vs oracle `best_offset`, per fold
   and pooled. Reported for every (study × λ × model) — each increments `config.TRIALS`.
 

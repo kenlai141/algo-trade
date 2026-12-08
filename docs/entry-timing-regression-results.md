@@ -53,6 +53,10 @@ H12 +3 → gbt +3 → ema250 +1 = 11 total); the two abstained studies fit no mo
 
 `ev_net_bps` = reward-only exit EV (first touch of 2R else day-end close, net of cost). A learned edge
 requires **predicted clearly above BOTH fixed and random**, at a **lower `mean_entry_volpct`**.
+The `predicted` row is walked on the **same event population** as fixed/oracle/random: events that
+carry no out-of-sample forecast (the walk-forward burn-in days) are entered at the fixed offset 1, so
+the row is a *conservative* model-plus-fixed blend (n = `n_events`, e.g. H11 237 vs `n_scored` 146) —
+never an inflated subset. This pulls predicted toward fixed, making the gate harder, not easier.
 
 ### H11 — Asia break continuation (mature) — the lone gate-clear
 
@@ -102,7 +106,9 @@ Both adapters produce **0 events** on continuous real data, so `run()` returns
 
 - **H10** requires `efficiency_ratio_288` to *cross up through* ER_HI = 0.5 **while** `volpct < 0.40`.
   On this sample the two conditions essentially never coincide (a fresh trend-onset crossing while
-  volatility is still in the bottom 40th percentile). The rule was pre-registered and **not loosened**.
+  volatility is still in the bottom 40th percentile). `ER_HI = 0.5` was the fixed pre-registered
+  choice (spec §4 names a trailing quantile only as an illustrative example); the thresholds were
+  **not tuned** to manufacture ≥ 20 events.
 - **ema250** keys off the *run-head* of `dual_mode_position` (the first bar the position turns non-zero).
   On a continuous series that position rarely returns to exactly 0 between signals, so run-heads are
   near-absent (raw count ≈ 1). Reported as-is per Task 10 / spec §5.
@@ -151,7 +157,7 @@ testable as event producers on continuous data (a §7d definitional risk surface
 
 ## Reproduce
 
-```bash
+```powershell
 .venv/Scripts/python.exe scripts/entry_timing_regression.py --all          # five reports, primary λ
 .venv/Scripts/python.exe scripts/entry_timing_regression.py --study h11 --lam 0.0   # λ=0 ablation control
 .venv/Scripts/python.exe -m pytest tests/test_entry_timing_regression.py -v         # 24 tests

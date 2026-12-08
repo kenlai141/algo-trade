@@ -422,6 +422,37 @@ def test_run_insufficient_events_is_a_clean_null(monkeypatch):
     assert R.config.TRIALS == before + 1               # only the label arm counted on the short path
 
 
+def _comp(pred_ev=12.0, fixed_ev=10.0, rand_ev=6.0, pred_vol=0.50, rand_vol=0.60, n=25):
+    """Minimal four-row comparator frame for the pure `_verdict` gate tests (no bars needed)."""
+    return pd.DataFrame([
+        {"comparator": "predicted", "n": n, "ev_net_bps": pred_ev, "mean_entry_volpct": pred_vol},
+        {"comparator": "fixed_naive", "n": n, "ev_net_bps": fixed_ev, "mean_entry_volpct": 0.63},
+        {"comparator": "oracle", "n": n, "ev_net_bps": 50.0, "mean_entry_volpct": 0.60},
+        {"comparator": "random", "n": n, "ev_net_bps": rand_ev, "mean_entry_volpct": rand_vol},
+    ])
+
+
+def test_verdict_all_gates_green_is_supported():
+    """The derived verdict is not hardcoded-false: when every pre-registered gate (spec §5) is
+    satisfied -- beats fixed, beats random, EV>0, fold-sign>=0.60, DSR>0.5, enters-lower-vol, and
+    n>=20 -- _verdict MUST return supported=True. Locks the positive path so a regression that
+    forces supported=False unconditionally cannot silently pass CI."""
+    v = R._verdict(_comp(), {"dsr": 0.80}, 0.833, 6, 0.5, 4)
+    assert v["supported"] is True
+    assert v["fold_sign_consistency"] == 0.833 and v["n_trials"] == 4
+
+
+def test_verdict_single_gate_fail_is_null():
+    """supported is a strict AND: breaking any one gate flips it to False. Exercises the
+    enters-lower-vol gate (predicted vol > random vol) and the DSR gate independently."""
+    high_vol = R._verdict(_comp(pred_vol=0.70, rand_vol=0.60), {"dsr": 0.80}, 0.833, 6, 0.5, 4)
+    assert high_vol["supported"] is False
+    weak_dsr = R._verdict(_comp(), {"dsr": 0.40}, 0.833, 6, 0.5, 4)
+    assert weak_dsr["supported"] is False
+    # NaN-safe: a missing DSR (empty dict) never raises and never yields True
+    assert R._verdict(_comp(), {}, 0.833, 6, 0.5, 4)["supported"] is False
+
+
 # ------------------------------------------------- Task 9: CLI + _report
 def test_cli_parser_and_report(capsys):
     ap = R._build_parser()

@@ -70,3 +70,73 @@ def test_volpct_trailing_only():
     mutated = R.add_entry_volpct(mutated)
     # a mid-series percentile must not change when only the final (future) bar is mutated
     assert base["volpct"].iloc[600] == mutated["volpct"].iloc[600]
+
+
+# ------------------------------------------------------- Task 2: label_best_entry
+def _plateau_bars(si, spike_at=5, spike_top=2620.0, fill=2600.0, risk_atr=5.0):
+    """A frame whose day containing `si` has constant open / atr / vol over the legal entry window
+    and a single plateau high, so MFE is identical for every candidate -> tie-break must pick the
+    earliest legal bar (offset 1)."""
+    bars = R.add_entry_volpct(_synth_bars(n_days=4, per_day=240, seed=2))
+    de = int(R._day_end_index(bars)[si])
+    bars.loc[bars.index[si + 1: de + 1], "open"] = fill
+    bars.loc[bars.index[si + 1: de + 1], "high"] = spike_top
+    bars.loc[bars.index[si + 1: de + 1], "low"] = fill - 1.0
+    bars.loc[bars.index[si: de + 1], "atr300"] = risk_atr
+    bars.loc[bars.index[si: de + 1], "volpct"] = 0.5
+    return bars, de
+
+
+def test_label_picks_spike():
+    bars = R.add_entry_volpct(_synth_bars(n_days=4, per_day=240, seed=3))
+    si = 480 + 20
+    de = int(R._day_end_index(bars)[si])
+    bars.loc[bars.index[si + 5: de + 1], "high"] = bars["close"].iloc[si] + 999.0
+    ev = pd.DataFrame([{"day": bars["trading_day"].iloc[si], "setup_i": si, "side": 1.0,
+                         "strength": 1.0}])
+    lab = R.label_best_entry(bars, ev, lam=0.0)
+    assert len(lab) == 1
+    assert lab["best_offset"].iloc[0] >= 1
+    assert lab["oracle_mfe_r"].iloc[0] > 1.0
+
+
+def test_label_tiebreak_earliest():
+    si = 480 + 10
+    bars, _ = _plateau_bars(si)
+    ev = pd.DataFrame([{"day": bars["trading_day"].iloc[si], "setup_i": si, "side": 1.0,
+                         "strength": 1.0}])
+    lab = R.label_best_entry(bars, ev, lam=0.0)
+    # identical MFE across the window -> earliest legal entry, offset 1
+    assert int(lab["best_offset"].iloc[0]) == 1
+    exp_r = (2620.0 - 2600.0) / (R.RISK_ATR_MULT * 5.0)
+    assert lab["oracle_mfe_r"].iloc[0] == round(exp_r, 6) or abs(
+        lab["oracle_mfe_r"].iloc[0] - exp_r) < 1e-9
+
+
+def test_label_vol_penalty_shifts_entry():
+    bars = R.add_entry_volpct(_synth_bars(n_days=4, per_day=240, seed=6))
+    si = 480 + 10
+    de = int(R._day_end_index(bars)[si])
+    win = slice(si + 1, de + 1)
+    bars.loc[bars.index[win], "open"] = 2600.0
+    bars.loc[bars.index[si: de + 1], "atr300"] = 5.0
+    # early bar: bigger upside but high vol; late bar: slightly smaller upside, low vol
+    bars.loc[bars.index[si + 1: si + 30], "high"] = 2620.0
+    bars.loc[bars.index[si + 1: si + 30], "volpct"] = 0.95
+    bars.loc[bars.index[si + 30: de + 1], "high"] = 2615.0
+    bars.loc[bars.index[si + 30: de + 1], "volpct"] = 0.05
+    ev = pd.DataFrame([{"day": bars["trading_day"].iloc[si], "setup_i": si, "side": 1.0,
+                         "strength": 1.0}])
+    lo = R.label_best_entry(bars, ev, lam=0.0)
+    hi = R.label_best_entry(bars, ev, lam=3.0)
+    assert lo["best_offset"].iloc[0] < hi["best_offset"].iloc[0]   # penalty pushes to the late low-vol bar
+    assert hi["oracle_volpct"].iloc[0] < lo["oracle_volpct"].iloc[0]
+
+
+def test_label_empty_window_drop():
+    bars = R.add_entry_volpct(_synth_bars(n_days=4, per_day=240, seed=4))
+    si = 480 + 233        # bar_from_end 6 at si; all candidates fall inside the flat buffer
+    ev = pd.DataFrame([{"day": bars["trading_day"].iloc[si], "setup_i": si, "side": 1.0,
+                         "strength": 1.0}])
+    lab = R.label_best_entry(bars, ev, lam=0.5)
+    assert len(lab) == 0

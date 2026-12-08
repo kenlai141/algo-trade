@@ -69,3 +69,69 @@ def add_entry_volpct(bars: pd.DataFrame, *, fast: int = VOLPCT_FAST_ATR,
     atrf = M.atr(out, fast)
     out["volpct"] = atrf.rolling(win, min_periods=win).rank(pct=True)
     return out
+
+
+# --------------------------------------------------------------- entry-time label
+def _suffix_extremes(high, low, day_end):
+    """Running max of `high` and running min of `low` over the slice [0..day_end], so reward-only
+    MFE from an entry e is O(1): the most favourable point reached at or after e (no stop)."""
+    n = day_end + 1
+    smax_h = np.empty(n)
+    smin_l = np.empty(n)
+    mx = -np.inf
+    mn = np.inf
+    for j in range(day_end, -1, -1):
+        if high[j] > mx:
+            mx = high[j]
+        if low[j] < mn:
+            mn = low[j]
+        smax_h[j] = mx
+        smin_l[j] = mn
+    return smax_h, smin_l
+
+
+def label_best_entry(bars, events, *, lam, atr_col="atr300", vol_col="volpct"):
+    """Add best_offset / oracle_mfe_r / oracle_volpct / best_entry per event (spec §2).
+
+    Candidate entries e = setup_i+1 .. day_end with bar_from_end[e] >= FLAT_BUFFER_BARS and finite
+    atr/vol/open. Reward-only MFE (in 1R = 3*atr[e] units) = (suffix_max_high[e]-open[e])/risk
+    (long) or (open[e]-suffix_min_low[e])/risk (short), floored at 0. Objective J(e) =
+    MFE_R(e) - lam*volpct[e]. best_entry = argmax J, ties broken EARLIEST then lower volpct.
+    Empty candidate set -> event dropped."""
+    o = bars["open"].to_numpy(float)
+    h = bars["high"].to_numpy(float)
+    l = bars["low"].to_numpy(float)
+    atr = bars[atr_col].to_numpy(float)
+    vol = bars[vol_col].to_numpy(float)
+    bfe = bars["bar_from_end"].to_numpy()
+    dend = _day_end_index(bars)
+    rows = []
+    for r in events.itertuples():
+        si = int(r.setup_i)
+        side = float(r.side)
+        de = int(dend[si])
+        smax_h, smin_l = _suffix_extremes(h, l, de)
+        best = None  # (entry, J, mfe, vol)
+        for e in range(si + 1, de + 1):
+            if bfe[e] < config.FLAT_BUFFER_BARS:
+                continue
+            if not (np.isfinite(atr[e]) and np.isfinite(vol[e]) and np.isfinite(o[e])):
+                continue
+            risk = RISK_ATR_MULT * atr[e]
+            if risk <= 0:
+                continue
+            raw = (smax_h[e] - o[e]) if side > 0 else (o[e] - smin_l[e])
+            mfe = max(0.0, raw / risk)
+            J = mfe - lam * vol[e]
+            if best is None or J > best[1] + 1e-12 or (
+                    abs(J - best[1]) <= 1e-12 and (e < best[0] or
+                    (e == best[0] and vol[e] < best[3]))):
+                best = (e, J, mfe, vol[e])
+        if best is None:
+            continue
+        e, J, mfe, v = best
+        rows.append({"day": r.day, "setup_i": si, "side": side,
+                     "strength": getattr(r, "strength", np.nan), "best_entry": e,
+                     "best_offset": float(e - si), "oracle_mfe_r": mfe, "oracle_volpct": v})
+    return pd.DataFrame(rows, columns=["day", "setup_i", "side", "strength", "best_entry",
+                                       "best_offset", "oracle_mfe_r", "oracle_volpct"])

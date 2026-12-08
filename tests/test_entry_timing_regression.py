@@ -15,16 +15,18 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import entry_timing_regression as R  # noqa: E402
 
 
-def _synth_bars(n_days=6, per_day=240, seed=0, start="2025-01-06 06:00"):
+def _synth_bars(n_days=6, per_day=240, seed=0, start="2025-01-06 06:00", daily_drift=0.0):
     """Deterministic synthetic M5 bars: `n_days` trading days of `per_day` bars each. bar_from_end
-    counts down inside each day so the day-end / flat-buffer rules are exercised realistically."""
+    counts down inside each day so the day-end / flat-buffer rules are exercised realistically.
+    `daily_drift` lifts each day's base level by `k*drift`, so a positive drift makes every day
+    break the prior day's high (used to make the breakout adapters fire deterministically)."""
     rng = np.random.default_rng(seed)
     blocks = []
     d0 = pd.Timestamp(start)
     for k in range(n_days):
         day_start = d0 + pd.Timedelta(days=k)
         times = day_start + pd.to_timedelta(np.arange(per_day) * 5, unit="m")
-        c = 2600 + rng.normal(0, 2.0, per_day).cumsum()
+        c = 2600 + daily_drift * k + rng.normal(0, 2.0, per_day).cumsum()
         spread = rng.uniform(0.4, 2.0, per_day)
         blocks.append(pd.DataFrame({
             "open": c,
@@ -42,16 +44,46 @@ def _synth_bars(n_days=6, per_day=240, seed=0, start="2025-01-06 06:00"):
 
 
 def _rich_bars(n_days=8, per_day=240, seed=1):
-    """Bars decorated so every adapter has the columns it reads (prev levels, ema, atr, volpct,
-    efficiency-ratio and EMA250 displacement features)."""
-    bars = _synth_bars(n_days, per_day, seed)
+    """Bars decorated so EVERY adapter deterministically fires on the fixture (no vacuous test
+    guards). Construction is deliberate:
+      * daily_drift makes each day break the prior high -> gbt (all) & h11 (asia) breakouts;
+      * volpct forced low (0.1, warm-up NaNs preserved) -> h10's vol<0.40 guard is satisfiable;
+      * efficiency_ratio_288 saw-tooths 0.3->0.7 within each day -> one H10 cross-up/day;
+      * dist_ema_250_atr saw-tooths per day with NaN at the day's open -> dual-mode position is
+        flat at the open and turns active mid-day -> guaranteed EMA250 run head/day."""
+    bars = _synth_bars(n_days, per_day, seed, daily_drift=400.0)
     bars = R.add_prev_day_levels(bars)
     bars = R.add_ema100(bars)
     bars = R.add_entry_volpct(bars)
-    bars["efficiency_ratio_288"] = np.linspace(0.2, 0.9, len(bars))
-    bars["dist_ema_250_atr"] = np.linspace(-3.5, 3.5, len(bars))
+    vp = bars["volpct"]
+    bars["volpct"] = np.where(vp.isna(), np.nan, 0.1)   # low but finite past warm-up
+    day = bars["trading_day"].to_numpy()
+    er = np.empty(len(bars))
+    dist = np.empty(len(bars))
+    for d in pd.unique(day):
+        m = day == d
+        er[m] = np.linspace(0.3, 0.7, m.sum())
+        dist[m] = np.linspace(-3.5, 3.5, m.sum())
+    dist[~bars["trading_day"].duplicated().to_numpy()] = np.nan   # flat position at each day open
+    bars["efficiency_ratio_288"] = er
+    bars["dist_ema_250_atr"] = dist
     bars["ema250_slope"] = np.linspace(1.0, -1.0, len(bars))
     return bars
+
+
+def _grid_events(bars, offsets=(40, 100, 160)):
+    """Deterministic, ADAPTER-INDEPENDENT setups at fixed intra-day offsets on every day. Used by
+    the build_matrix / walk-forward structural tests so they never silently skip when a random
+    draw happens to leave an adapter quiet. Alternates side by offset so both directions appear."""
+    day = bars["trading_day"].to_numpy()
+    rows = []
+    for d in pd.unique(day):
+        idx = np.flatnonzero(day == d)
+        for j, o in enumerate(offsets):
+            if o < len(idx):
+                rows.append({"day": d, "setup_i": int(idx[o]),
+                             "side": 1.0 if j % 2 == 0 else -1.0, "strength": 1.0})
+    return pd.DataFrame(rows, columns=["day", "setup_i", "side", "strength"])
 
 
 # ---------------------------------------------------------------- Task 1: volpct
@@ -148,34 +180,74 @@ def test_adapters_shape_and_dedup():
     for name in ("gbt", "h11", "ema250", "h10", "h12"):
         ev = R.ADAPTERS[name](bars)
         assert list(ev.columns[:4]) == ["day", "setup_i", "side", "strength"], name
-        if len(ev):
-            assert ev["setup_i"].apply(lambda i: 0 <= int(i) < len(bars)).all(), name
-            assert set(ev["side"].unique()) <= {-1.0, 1.0}, name
-            # one event per (day, side): never a duplicate run head within a day/side
-            assert not ev.duplicated(["day", "side"]).any(), name
+        # the fixture is built to fire every adapter -> an empty result is a real regression
+        assert len(ev) > 0, f"{name} emitted no events on a fixture built to fire every adapter"
+        assert ev["setup_i"].apply(lambda i: 0 <= int(i) < len(bars)).all(), name
+        assert set(ev["side"].unique()) <= {-1.0, 1.0}, name
+        # one event per (day, side): never a duplicate run head within a day/side
+        assert not ev.duplicated(["day", "side"]).any(), name
 
 
 def test_adapter_h12_one_event_per_day():
     bars = _rich_bars()
     ev = R.ADAPTERS["h12"](bars)
-    if len(ev):
-        assert not ev.duplicated("day").any()
+    assert len(ev) > 0
+    assert not ev.duplicated("day").any()
+
+
+def test_adapter_h12_fades_asia_session():
+    """H12 must fade the WHOLE Asia-session move. Asia is not adjacent to NY (London sits
+    between), so the side is anchored on the day's own Asia extremes, not the bar before NY.
+    Independently recompute -sign(Asia last-close - Asia first-close) and pin the adapter to it
+    (guards the Critical regression: fading the wrong bar)."""
+    bars = _rich_bars()
+    ev = R.ADAPTERS["h12"](bars)
+    assert len(ev) > 0
+    day = bars["trading_day"].to_numpy()
+    sess = bars["session"].astype(str).to_numpy()
+    c = bars["close"].to_numpy(float)
+    first_asia, last_asia = {}, {}
+    for i in range(len(c)):
+        if sess[i] == "asia":
+            first_asia.setdefault(day[i], c[i])
+            last_asia[day[i]] = c[i]
+    for r in ev.itertuples():
+        exp = -np.sign(last_asia[r.day] - first_asia[r.day])
+        assert exp != 0
+        assert float(r.side) == float(exp), f"day {r.day}: H12 side {r.side} != -sign(Asia move) {exp}"
+
+
+def test_adapter_ema250_run_heads():
+    """The EMA250 adapter keys on the dual-mode position turning non-zero after a flat bar. The
+    fixture makes the position flat at each day open, so every emitted setup_i must be a genuine
+    run head (pos[si] != 0 while pos[si-1] == 0)."""
+    bars = _rich_bars()
+    ev = R.ADAPTERS["ema250"](bars)
+    assert len(ev) > 0
+    assert set(ev["side"].unique()) <= {-1.0, 1.0}
+    assert not ev.duplicated(["day", "side"]).any()
+    pos = R.dual_mode_position(bars["dist_ema_250_atr"], bars["ema250_slope"], K=2.0).to_numpy(float)
+    for i in ev["setup_i"]:
+        assert pos[int(i)] != 0 and pos[int(i) - 1] == 0
 
 
 def test_adapter_events_are_labelable():
-    # every adapter's events must survive label_best_entry (produce the label columns)
+    # every adapter's events must survive label_best_entry (produce non-empty labelled rows)
     bars = _rich_bars()
     for name in R.STUDIES:
         ev = R.ADAPTERS[name](bars)
+        assert len(ev) > 0, name
         lab = R.label_best_entry(bars, ev, lam=0.5)
         assert set(["best_offset", "oracle_mfe_r", "oracle_volpct"]) <= set(lab.columns), name
+        assert len(lab) > 0, f"{name}: no event survived label_best_entry"
 
 
 # ------------------------------------------------- Task 4: leak-safe build_matrix
-def _labeled_events(bars, study="gbt"):
-    ev = R.label_best_entry(bars, R.ADAPTERS[study](bars), lam=0.5)
-    if not len(ev):
-        ev = R.label_best_entry(bars, R.ADAPTERS["ema250"](bars), lam=0.5)
+def _labeled_events(bars):
+    """Deterministic, adapter-independent labeled events (via _grid_events) for the structural
+    matrix / walk-forward tests, asserted non-empty so those tests can never silently skip."""
+    ev = R.label_best_entry(bars, _grid_events(bars), lam=0.5)
+    assert len(ev) > 0
     return ev
 
 
@@ -197,8 +269,6 @@ def test_matrix_shapes():
 def test_matrix_no_lookahead():
     bars = _rich_bars()
     ev = _labeled_events(bars)
-    if not len(ev):
-        return
     X1, y1, p1 = R.build_matrix(bars, _causal_feats(bars), ev)
     last_setup = int(ev["setup_i"].max())
     b2 = bars.copy()
@@ -210,11 +280,8 @@ def test_matrix_no_lookahead():
 # ------------------------------------------- Task 5: purged walk-forward models
 def test_walk_forward_disjoint_and_preds():
     bars = _rich_bars(n_days=10)
-    ev = _labeled_events(bars, "ema250")
-    if len(ev) < 8:
-        ev = _labeled_events(bars, "gbt")
-    if len(ev) < 8:
-        return
+    ev = _labeled_events(bars)
+    assert len(ev) >= 8
     X, y, pos = R.build_matrix(bars, _causal_feats(bars), ev)
     ev_day = bars["trading_day"].to_numpy()[pos]
     preds, folds = R.walk_forward_models(ev_day, X, y, n_folds=2, min_train_days=2,

@@ -72,21 +72,26 @@ def add_entry_volpct(bars: pd.DataFrame, *, fast: int = VOLPCT_FAST_ATR,
 
 
 # --------------------------------------------------------------- entry-time label
-def _suffix_extremes(high, low, day_end):
-    """Running max of `high` and running min of `low` over the slice [0..day_end], so reward-only
-    MFE from an entry e is O(1): the most favourable point reached at or after e (no stop)."""
-    n = day_end + 1
-    smax_h = np.empty(n)
-    smin_l = np.empty(n)
-    mx = -np.inf
-    mn = np.inf
-    for j in range(day_end, -1, -1):
-        if high[j] > mx:
-            mx = high[j]
-        if low[j] < mn:
-            mn = low[j]
-        smax_h[j] = mx
-        smin_l[j] = mn
+def _day_start_index(bars):
+    """Positional index of the FIRST bar of each bar's own trading day."""
+    day = bars["trading_day"].to_numpy()
+    first = {}
+    for i, d in enumerate(day):
+        if d not in first:
+            first[d] = i
+    return np.array([first[d] for d in day], dtype=np.int64)
+
+
+def _suffix_extremes(high, low, day_start, day_end):
+    """Vectorised running max of `high` / running min of `low` over exactly the slice
+    [day_start..day_end], so reward-only MFE from entry e (no stop) is O(1) and never reads a bar
+    past the day end."""
+    smax_h = np.full(day_end + 1, np.nan)
+    smin_l = np.full(day_end + 1, np.nan)
+    hs = high[day_start:day_end + 1]
+    ls = low[day_start:day_end + 1]
+    smax_h[day_start:day_end + 1] = np.maximum.accumulate(hs[::-1])[::-1]
+    smin_l[day_start:day_end + 1] = np.minimum.accumulate(ls[::-1])[::-1]
     return smax_h, smin_l
 
 
@@ -105,12 +110,16 @@ def label_best_entry(bars, events, *, lam, atr_col="atr300", vol_col="volpct"):
     vol = bars[vol_col].to_numpy(float)
     bfe = bars["bar_from_end"].to_numpy()
     dend = _day_end_index(bars)
+    dstrt = _day_start_index(bars)
     rows = []
+    cache = {}
     for r in events.itertuples():
         si = int(r.setup_i)
         side = float(r.side)
         de = int(dend[si])
-        smax_h, smin_l = _suffix_extremes(h, l, de)
+        if de not in cache:
+            cache[de] = _suffix_extremes(h, l, int(dstrt[si]), de)
+        smax_h, smin_l = cache[de]
         best = None  # (entry, J, mfe, vol)
         for e in range(si + 1, de + 1):
             if bfe[e] < config.FLAT_BUFFER_BARS:
@@ -123,9 +132,7 @@ def label_best_entry(bars, events, *, lam, atr_col="atr300", vol_col="volpct"):
             raw = (smax_h[e] - o[e]) if side > 0 else (o[e] - smin_l[e])
             mfe = max(0.0, raw / risk)
             J = mfe - lam * vol[e]
-            if best is None or J > best[1] + 1e-12 or (
-                    abs(J - best[1]) <= 1e-12 and (e < best[0] or
-                    (e == best[0] and vol[e] < best[3]))):
+            if best is None or J > best[1] + 1e-12:   # strict > keeps the EARLIEST argmax
                 best = (e, J, mfe, vol[e])
         if best is None:
             continue
@@ -192,9 +199,10 @@ def adapter_h10(bars):
     day = bars["trading_day"].to_numpy()
     side_t = np.sign(pd.Series(c).diff(config.HORIZONS["60m"]).to_numpy())
     rows = []
-    for i in range(289, len(c)):
-        if (np.isfinite(er[i]) and er[i] >= ER_HI and np.isfinite(vol[i])
-                and vol[i] < H10_VOL_MAX and side_t[i] != 0):
+    for i in range(290, len(c)):
+        crossed = (np.isfinite(er[i - 1]) and er[i - 1] < ER_HI
+                   and np.isfinite(er[i]) and er[i] >= ER_HI)   # true cross-up through ER_HI
+        if crossed and np.isfinite(vol[i]) and vol[i] < H10_VOL_MAX and side_t[i] != 0:
             rows.append({"day": day[i], "setup_i": i, "side": float(side_t[i]),
                          "strength": float(er[i])})
     return _dedup_first_run(pd.DataFrame(
@@ -202,18 +210,22 @@ def adapter_h10(bars):
 
 
 def adapter_h12(bars):
-    """H12 see-saw (discrete rule, spec §7d): first ny_am bar per day; fade the Asia move ->
-    side = -sign(Asia-session close return). One event per day."""
+    """H12 see-saw (discrete rule, spec §7d): first ny_am bar per day; fade the Asia-session move
+    -> side = -sign(Asia last-close minus Asia first-close). Asia is NOT adjacent to NY in the
+    session map (London sits between), so anchor on the day's own Asia extremes, not the bar
+    before NY. One event per day."""
     day = bars["trading_day"].to_numpy()
     sess = bars["session"].astype(str).to_numpy()
     c = bars["close"].to_numpy(float)
+    first_asia, last_asia = {}, {}
+    for i in range(len(c)):
+        if sess[i] == "asia":
+            first_asia.setdefault(day[i], c[i])
+            last_asia[day[i]] = c[i]
     rows = []
     for i in range(1, len(c)):
-        if sess[i] == "ny_am" and sess[i - 1] != "ny_am":
-            j = i - 1
-            while j >= 0 and day[j] == day[i] and sess[j] == "asia":
-                j -= 1
-            s = -np.sign(c[i - 1] - c[j + 1])
+        if sess[i] == "ny_am" and sess[i - 1] != "ny_am" and day[i] in first_asia:
+            s = -np.sign(last_asia[day[i]] - first_asia[day[i]])
             if s != 0:
                 rows.append({"day": day[i], "setup_i": i, "side": float(s), "strength": 1.0})
     ev = pd.DataFrame(rows, columns=["day", "setup_i", "side", "strength"])
@@ -268,7 +280,7 @@ def _event_folds(ev_day, n_folds, min_train_days, purge=0, embargo=0):
     n = len(days)
     usable = n - min_train_days
     if usable < 1:
-        return []
+        return
     fold_len = max(1, usable // n_folds)
     for f in range(n_folds):
         tr_end = min(min_train_days + f * fold_len, n - 1)
@@ -317,15 +329,17 @@ def walk_forward_models(ev_day, X, y, *, seed=0, n_folds=None, min_train_days=No
         if len(tr) < 5 or len(te) < 1:
             continue
         Xtr, ytr, Xte = feats.iloc[tr], y.iloc[tr], feats.iloc[te]
-        preds = []
-        for mdl in _make_models(seed).values():
+        keep = [cc for cc in Xtr.columns if np.isfinite(Xtr[cc].to_numpy(float)).any()]
+        Xtr, Xte = Xtr[keep], Xte[keep]
+        preds, errs = [], []
+        for mname, mdl in _make_models(seed).items():
             try:
                 mdl.fit(Xtr, ytr)
                 preds.append(pd.Series(mdl.predict(Xte), index=Xte.index, dtype=float))
-            except ValueError:
-                continue
+            except (ValueError, np.linalg.LinAlgError) as exc:  # a data fault, NOT a null result
+                errs.append(f"{mname}: {exc!r}")
         if not preds:
-            continue
+            raise RuntimeError(f"entry-timing fold {f['fold']} fit failed for every model: {errs}")
         comb = sum(preds) / len(preds)
         pred.loc[comb.index] = comb.to_numpy()
         done.append({"fold": f["fold"], "train_days": f["train_days"],

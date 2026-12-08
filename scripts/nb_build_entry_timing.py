@@ -122,15 +122,19 @@ def render_study(st):
 
     cells.append(md("""## §G Cross-study summary - the predicted-vs-fixed-vs-random gap
 
-The single most informative view: for every study that produced enough events, the reward-only EV of
-the **learned** entry timing next to the **fixed-naive** and **random-placebo** comparators. A real
-timing edge is predicted clearly above both; a null is three bars at roughly the same height. This is
-an *upside envelope*, not P&L (section 7c).
+The single most informative view, restricted to the **three MATURE setups** (gbt, H11, ema250) that
+produced enough events: the reward-only EV of the **learned** entry timing next to the **fixed-naive**
+and **random-placebo** comparators. A real timing edge is predicted clearly above both; a null is three
+bars at roughly the same height. This is an *upside envelope*, not P&L (section 7c). Per section 7d the
+two **new-rule** setups (H10, H12) are deliberately NOT pooled into this cross-study figure - each stands
+alone in its own section (§E, §F) because their discrete event rule is invented here.
 """))
-    cells.append(code('''# Cross-study gap of the reward-only EV. The gap (or its absence) between predicted and the two
-# no-skill comparators IS the result; entry volpct is shown so the "low-vol timing" claim is visible.
+    cells.append(code('''# Cross-study gap of the reward-only EV for the MATURE setups only (section 7d: never pool the
+# invented-rule H10/H12 with these). The gap (or its absence) between predicted and the two no-skill
+# comparators IS the result; entry volpct is shown so the "low-vol timing" claim is visible.
+_MATURE_ORDER = ("gbt", "h11", "ema250")
 _rows = []
-for s in R.STUDIES:
+for s in _MATURE_ORDER:
     comp = RES[s]["comparators"]
     if comp is None or not len(comp):
         continue
@@ -139,6 +143,7 @@ for s in R.STUDIES:
     _rows.append({"study": s, "predicted_bps": ev.get("predicted"), "fixed_bps": ev.get("fixed_naive"),
                   "random_bps": ev.get("random"), "pred_entry_volpct": vol.get("predicted"),
                   "rand_entry_volpct": vol.get("random"), "supported": RES[s]["verdict"]["supported"]})
+print("(new-rule setups H10/H12 excluded from this pooled view per section 7d; see sections E and F)")
 if _rows:
     summ = pd.DataFrame(_rows)
     print("reward-only EV gap (bps) -- NOT P&L:")
@@ -151,7 +156,7 @@ if _rows:
     ax.set_xticks(x); ax.set_xticklabels(summ["study"])
     ax.axhline(0, color="#374151", lw=1); ax.legend(fontsize=8)
     ax.set_ylabel("reward-only EV net of cost (bps, NOT P&L)")
-    ax.set_title("Entry-timing: predicted vs fixed vs random (reward-only ceiling)")
+    ax.set_title("MATURE setups: predicted vs fixed vs random (reward-only ceiling)")
     plt.tight_layout(); plt.show()
 else:
     print("no study produced a comparator table (every setup abstained on insufficient events).")'''))

@@ -242,9 +242,9 @@ flowchart TD
 | H7 trend-follow in vol_high        | trend × vol         | §13 (`adx_14_h1`)                         | rejected                                            |
 | H8 post-LBMA drift                 | fixing-window drift | §2/§3 event                               | calendar (not IC-scored)                            |
 | H9 day-of-week                     | calendar            | §2 seasonality                            | calendar (not IC-scored)                            |
-| H10 efficiency-ratio regime switch | trend vs chop       | §13 (`efficiency_ratio_288`)              | inconclusive                                        |
-| H11 prior-day-high breakout        | breakout vs reject  | §3 `prior_day_range` (level-matched null) | supported — **high leg only**, low leg wrong-signed |
-| H12 Asia↔NY extreme see-saw        | session extremes    | §2.1 `session_seesaw` (hour-matched null) | inconclusive — one leg marginal                     |
+| H10 efficiency-ratio regime switch | trend vs chop       | §13 (`efficiency_ratio_288`)              | inconclusive · [entry-timing regression](../../entry-timing-regression-results.md) |
+| H11 prior-day-high breakout        | breakout vs reject  | §3 `prior_day_range` (level-matched null) | supported — **high leg only**, low leg wrong-signed · [entry-timing regression](../../entry-timing-regression-results.md) |
+| H12 Asia↔NY extreme see-saw        | session extremes    | §2.1 `session_seesaw` (hour-matched null) | inconclusive — one leg marginal · [entry-timing regression](../../entry-timing-regression-results.md) |
 
 _The discipline across H11/H12 is symmetric-null scoring: each directional test adds a_ `BASE` _row so a pattern is real only if it beats the drift at that same sample point, not against zero. These are_ _**per-hypothesis** verdicts (does the effect beat its matched null)_ _— **not** the strategy go/no-go: §23 can show H11 supported while the cost-aware walk-forward (§17/§21/§22) is still NO-GO._
 

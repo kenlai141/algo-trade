@@ -443,6 +443,9 @@ def test_cli_parser_and_report(capsys):
     printed = capsys.readouterr().out
     assert "ENTRY-TIME REGRESSION: gbt" in printed
     assert "supported = False" in printed
+    # the reward-only / no-stop / not-P&L caveat is a safety property: pin it so a future
+    # header refactor cannot silently drop it and let a reader mistake the table for an edge
+    assert "reward-only" in printed and "NO stop" in printed and "not P&L" in printed
 
 
 # ------------------------------------------------- Task 10: _load_bars feature wiring

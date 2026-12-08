@@ -340,3 +340,37 @@ def test_reward_only_flat_close():
     assert tr["exit_reason"].iloc[0] == "flat_close"
     assert tr["exit_i"].iloc[0] == de
     assert tr["mfe_r"].iloc[0] <= 1e-9
+
+
+def test_reward_only_drops_nan_offset():
+    """Burn-in events (no out-of-sample prediction) carry a NaN offset; they must be dropped
+    gracefully, not crash int(round(NaN)). This is exactly what comparators feed the walker."""
+    bars = R.add_entry_volpct(_synth_bars(n_days=6, per_day=240, seed=11))
+    si = 740
+    ev = pd.DataFrame([{"day": bars["trading_day"].iloc[si], "setup_i": si, "side": 1.0,
+                        "best_offset": 1.0}])
+    tr = R.reward_only_trades(bars, ev, np.array([np.nan]), k=2.0)
+    assert len(tr) == 0
+    assert list(tr.columns) == ["setup_i", "entry_i", "side", "entry_px", "exit_i", "exit_px",
+                                "exit_reason", "hold_bars", "mfe_r", "entry_volpct", "ret_net",
+                                "r_multiple"]
+
+
+def test_reward_only_short_symmetry():
+    """Mirror of the long test on the SHORT side: an adverse up-spike (would stop a short bracket)
+    is ignored, and a later run below the -2R target still books exit_reason='target'."""
+    bars = R.add_entry_volpct(_synth_bars(n_days=6, per_day=240, seed=13))
+    si = 740
+    de = int(R._day_end_index(bars)[si])
+    fill = float(bars["open"].iloc[si + 1])
+    risk = R.RISK_ATR_MULT * float(bars["atr300"].iloc[si + 1])
+    assert np.isfinite(risk) and risk > 0
+    bars.loc[bars.index[si + 1], "high"] = fill + 5 * risk          # adverse spike for a short
+    bars.loc[bars.index[si + 2:de + 1], "low"] = fill - 3 * risk    # then a run below -2R
+    ev = pd.DataFrame([{"day": bars["trading_day"].iloc[si], "setup_i": si, "side": -1.0,
+                        "best_offset": 1.0}])
+    tr = R.reward_only_trades(bars, ev, np.array([1.0]), k=2.0)
+    assert len(tr) == 1
+    assert tr["exit_reason"].iloc[0] == "target"
+    assert tr["exit_px"].iloc[0] < fill                              # short target is below entry
+    assert tr["mfe_r"].iloc[0] >= 2.0

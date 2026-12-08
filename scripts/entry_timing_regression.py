@@ -375,7 +375,10 @@ def reward_only_trades(bars, events, offsets, *, k, cost_mult=1.0):
         si = int(r.setup_i)
         side = float(r.side)
         de = int(dend[si])
-        e = si + int(round(float(offsets[n])))
+        off = float(offsets[n])
+        if not np.isfinite(off):               # burn-in events have no predicted entry -> non-tradeable
+            continue
+        e = si + int(round(off))
         e = max(si + 1, min(e, de))
         if e > de or bfe[e] < config.FLAT_BUFFER_BARS or not np.isfinite(atr[e]) \
                 or not np.isfinite(o[e]):

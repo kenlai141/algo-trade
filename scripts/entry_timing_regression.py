@@ -548,11 +548,11 @@ def run(study, lam=PRIMARY_LAM, cost_mult=1.0, *, bars=None, fold_kw=None, seed=
     p_trades = reward_only_trades(bars, labeled, pred_off, k=PRIMARY_K, cost_mult=cost_mult)
     p_tr_stress = reward_only_trades(bars, labeled, pred_off, k=PRIMARY_K,
                                      cost_mult=cost_mult * config.COST_STRESS_MULT)
+    config.TRIALS += 2                        # count ridge + hgb BEFORE DSR so it deflates honestly
     wfrac, n_folds = fold_sign_consistency(bars, p_trades)
     dsr = deflated_strategy_sharpe(p_trades)
     dsr["ev_stressed_bps"] = (round(float(p_tr_stress["ret_net"].mean()) * 1e4, 2)
                               if len(p_tr_stress) else np.nan)
-    config.TRIALS += 2                        # ridge + hgb, both counted (spec §7e)
     v = _verdict(comp, dsr, wfrac, n_folds, lam, config.TRIALS)
     stress = dsr.get("ev_stressed_bps", np.nan)
     if not (stress == stress and stress > 0):          # cost-stress gate (spec §5 gate 2)

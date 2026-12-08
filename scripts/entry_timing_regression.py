@@ -345,3 +345,63 @@ def walk_forward_models(ev_day, X, y, *, seed=0, n_folds=None, min_train_days=No
         done.append({"fold": f["fold"], "train_days": f["train_days"],
                      "test_days": f["test_days"], "n_test": int(len(te))})
     return pred, done
+
+
+# ------------------------------------------- Task 6: reward-only (no-stop) comparator walker
+def reward_only_trades(bars, events, offsets, *, k, cost_mult=1.0):
+    """Walk each event as a REWARD-ONLY trade: enter at open[setup_i + round(offset)] (clipped to
+    the legal window setup_i+1..day_end), then hold with NO STOP until the first touch of a k*1R
+    target (1R = RISK_ATR_MULT*atr300[entry]); else exit flat at the day-end close. This is the
+    upside-ceiling comparator for the entry-timing study — it deliberately ignores every adverse
+    excursion a real bracket would stop out of, so ret_net/r_multiple are NOT tradeable P&L.
+
+    offsets is an array aligned to events (post-dedup position). Returns one row per TRADEABLE event
+    with columns shaped so fold_sign_consistency (entry_i, ret_net) and deflated_strategy_sharpe
+    (ret_net) work directly: [setup_i, entry_i, side, entry_px, exit_i, exit_px, exit_reason,
+    hold_bars, mfe_r, entry_volpct, ret_net, r_multiple]. Non-tradeable events (illegal entry,
+    non-finite atr/open, or risk<=0) are dropped."""
+    o = bars["open"].to_numpy(float)
+    h = bars["high"].to_numpy(float)
+    l = bars["low"].to_numpy(float)
+    c = bars["close"].to_numpy(float)
+    atr = bars["atr300"].to_numpy(float)
+    vol = bars["volpct"].to_numpy(float)
+    bfe = bars["bar_from_end"].to_numpy()
+    dend = _day_end_index(bars)
+    cps = config.COST_PER_SIDE * cost_mult
+    evl = events.reset_index(drop=True)
+    rows = []
+    for n, r in enumerate(evl.itertuples()):
+        si = int(r.setup_i)
+        side = float(r.side)
+        de = int(dend[si])
+        e = si + int(round(float(offsets[n])))
+        e = max(si + 1, min(e, de))
+        if e > de or bfe[e] < config.FLAT_BUFFER_BARS or not np.isfinite(atr[e]) \
+                or not np.isfinite(o[e]):
+            continue
+        risk = RISK_ATR_MULT * atr[e]
+        if risk <= 0:
+            continue
+        fill = o[e]
+        target = fill + side * k * risk
+        exit_i = exit_px = reason = None
+        for j in range(e, de + 1):                       # NO stop: only the favourable touch counts
+            hit = h[j] >= target if side > 0 else l[j] <= target
+            if hit:
+                exit_i, exit_px, reason = j, target, "target"
+                break
+        if exit_i is None:
+            exit_i, exit_px, reason = de, c[de], "flat_close"
+        mx = float(np.max(h[e:de + 1])) if side > 0 else float(np.min(l[e:de + 1]))
+        mfe_r = max(0.0, ((mx - fill) if side > 0 else (fill - mx)) / risk)
+        gross = side * float(np.log(exit_px / fill))
+        cost = cps / fill + cps / exit_px
+        rows.append({"setup_i": si, "entry_i": e, "side": side, "entry_px": fill,
+                     "exit_i": exit_i, "exit_px": float(exit_px), "exit_reason": reason,
+                     "hold_bars": exit_i - e, "mfe_r": mfe_r, "entry_volpct": float(vol[e]),
+                     "ret_net": gross - cost,
+                     "r_multiple": (side * (exit_px - fill) - 2 * cps) / risk})
+    return pd.DataFrame(rows, columns=["setup_i", "entry_i", "side", "entry_px", "exit_i",
+                                       "exit_px", "exit_reason", "hold_bars", "mfe_r",
+                                       "entry_volpct", "ret_net", "r_multiple"])

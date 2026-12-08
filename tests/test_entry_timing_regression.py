@@ -301,3 +301,42 @@ def test_event_folds_no_test_in_train():
         tr_days = set(ev_day[f["train_pos"]])
         te_days = set(ev_day[f["test_pos"]])
         assert not (tr_days & te_days)
+
+
+# ------------------------------------------- Task 6: reward-only (no-stop) walker
+def test_reward_only_ignores_adverse_dip():
+    """The whole point of reward-only: a dip that would stop out a 1R bracket is IRRELEVANT — the
+    walker keeps holding to day-end and books the k*1R target when price later runs. Setup sits in
+    a warmed-up day so atr300 is finite and there is a full day of bars after it for the walk."""
+    bars = R.add_entry_volpct(_synth_bars(n_days=6, per_day=240, seed=7))
+    si = 740                                     # day 3: past ATR(300) warm-up, ~200 bars to day end
+    de = int(R._day_end_index(bars)[si])
+    fill = float(bars["open"].iloc[si + 1])
+    risk = R.RISK_ATR_MULT * float(bars["atr300"].iloc[si + 1])
+    assert np.isfinite(risk) and risk > 0
+    bars.loc[bars.index[si + 1], "low"] = fill - 5 * risk        # deep adverse dip (would stop a bracket)
+    bars.loc[bars.index[si + 2:de + 1], "high"] = fill + 3 * risk  # then a run beyond the 2R target
+    ev = pd.DataFrame([{"day": bars["trading_day"].iloc[si], "setup_i": si, "side": 1.0,
+                        "best_offset": 1.0}])
+    tr = R.reward_only_trades(bars, ev, np.array([1.0]), k=2.0)
+    assert len(tr) == 1
+    assert tr["exit_reason"].iloc[0] == "target"       # reached despite the dip (no stop consulted)
+    assert tr["mfe_r"].iloc[0] >= 2.0
+    assert tr["entry_i"].iloc[0] == si + 1
+    assert tr["ret_net"].iloc[0] > 0                   # gross ~2R still positive after round-turn cost
+
+
+def test_reward_only_flat_close():
+    """No target touch across the day -> exit flat at the day-end close (reward-only never stops
+    out); mfe_r reflects only realised upside (here none)."""
+    bars = R.add_entry_volpct(_synth_bars(n_days=6, per_day=240, seed=9))
+    si = 740
+    de = int(R._day_end_index(bars)[si])
+    fill = float(bars["open"].iloc[si + 1])
+    bars.loc[bars.index[si + 1:de + 1], "high"] = fill      # never any upside beyond entry
+    ev = pd.DataFrame([{"day": bars["trading_day"].iloc[si], "setup_i": si, "side": 1.0,
+                        "best_offset": 1.0}])
+    tr = R.reward_only_trades(bars, ev, np.array([1.0]), k=2.0)
+    assert tr["exit_reason"].iloc[0] == "flat_close"
+    assert tr["exit_i"].iloc[0] == de
+    assert tr["mfe_r"].iloc[0] <= 1e-9

@@ -26,7 +26,7 @@ in §1–§5 of the spec and are implemented verbatim in the runner — not rest
 | Anchor     | Confirmed in-Asia pivot pairs from `market_structure.swings(k=3)` — 4,153 impulse legs across the sample                       |
 | Retracement| Golden pocket 50–61.8% of the impulse `R`; deep bound widened by `POCKET_TOL_ATR = 0.10 × atr300_ref`; blow-through invalidates |
 | Trigger    | Touch-then-confirm — the first bar strictly *after* the deepest retrace bar whose `close` clears that bar's extreme            |
-| Refs       | `ema250_ref`, `atr300_ref`, `ema250_slope_ref` = **previous** trading day's values (day-constant, non-null from the Asia open); `adx_14_h1` = causal hourly ADX (`shift(1)`) |
+| Refs       | `ema250_ref`, `atr300_ref`, `ema250_slope_ref` = **previous** trading day's values (day-constant, non-null from the Asia open *once warmed* — `ema250_ref` from day 2, `atr300_ref` from day 3, `ema250_slope_ref` from day 4, since the prior-day freeze costs a day on top of `ATR(300)`'s continuous 300-bar warm-up; see spec §2); `adx_14_h1` = causal hourly ADX (`shift(1)`) |
 | Trend gate | `adx ≥ ADX_gate` **and** close on the EMA250 side **and** slope sign agrees; `ADX_GRID = {20, 25, 30}`, primary **25**         |
 | Risk       | 1R = `3 × atr300_ref` (prior-day, day-constant — the §7(c) documented deviation from the entry-bar ATR used elsewhere)         |
 | Exit       | target = `entry ± k·R`, k ∈ {2, 3}; stop = `entry ∓ 1R`; **stop checked before target**; flat at day end; no entry inside `FLAT_BUFFER_BARS = 6` |

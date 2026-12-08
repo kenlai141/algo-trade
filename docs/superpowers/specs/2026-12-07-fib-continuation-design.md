@@ -60,8 +60,15 @@ atr300_ref   = _daily_to_bars(bars, day_last_atr.shift(1))      # constant acros
 ```
 
 Consequences, stated explicitly:
-- On the **first** trading day of the sample both refs are NaN → no signal (warm-up), which is
-  correct: a day only ever sees the day *before* it.
+- The refs are built on the **continuous** series first and only *then* grouped/frozen by day.
+  This is load-bearing, not tidiness: `ATR(300)` needs 300 bars but one trading day holds only
+  276, so a per-`trading_day` computation would be identically NaN and Asia could never carry a
+  risk unit. Computed continuously, ATR(300) warms once globally at bar 300 (≈ 2025-01-03 07:55).
+- The **prior-day freeze costs an extra warm-up day** beyond the first: because day 1's own last
+  ATR value is still NaN, day 2's `atr300_ref` is NaN too. So `ema250_ref` is NaN on the **first**
+  trading day, `atr300_ref` on the **first two**, and `ema250_slope_ref` on the **first three** —
+  *not* just the first day as a naive reading suggests. From the **3rd** trading day (`2025-01-06`)
+  onward every Asia bar carries a finite `atr300_ref`, so no in-sample Asia signal is lost to warm-up.
 - Because `atr300_ref` is a **day constant**, `1R` is identical for every entry taken that day; the
   bracket size does not drift with today's bars.
 - `ema250_slope` for the gate is the reference's own trend, computed as
@@ -178,7 +185,8 @@ never typed into the report.
   - `run(...) -> dict` — Stage-1 frequency + variant grid + C1 + C2 + walk-forward + DSR + §6
     verdict; `_report()` prints the checker's DataFrames.
 - **`tests/test_fib_continuation_study.py`** (new) — pure-function tests: prior-day refs are non-null
-  on day 2+ and constant within a day; impulse uses only *confirmed* pivots (no pivot within `k` of
+  from day 3+ (`atr300_ref`) / day 4+ (`ema250_slope_ref`) — see §2 warm-up accounting — and constant
+  within a day; impulse uses only *confirmed* pivots (no pivot within `k` of
   its bar); pocket geometry `0.50–0.618·R`; stop-before-target; entry `open[t+1]`; day-end flat;
   C1 mirrors geometry; `run()` increments `config.TRIALS`; no-lookahead under future mutation.
 - **`notebooks/09_fib_continuation.ipynb`** via a `nb_build_fib.py` builder — rendered report
@@ -207,7 +215,8 @@ bracket); no combining Fib with the other repo signals into one book (that is a 
 
 1. Anchor = **intraday Asia confirmed pivot pair** (grid forms during Asia; trade fires later in the
    session, not at the open).
-2. `EMA250` and `ATR(300)` = **previous-trading-day** values, non-null from the Asia open.
+2. `EMA250` and `ATR(300)` = **previous-trading-day** values, non-null from the Asia open *once
+   warmed* (see §2: `atr300_ref` needs the first two days, so it is Asia-complete from the 3rd day).
 3. Prior-day ATR(300) drives **both** the trend/vol gate and the `1R` risk unit (documented §7(c)
    deviation from the universal entry-bar ATR).
 4. Trend gate = **ADX ≥ ADX_gate AND EMA250 side/slope**, with `ADX_gate` a pre-registered grid

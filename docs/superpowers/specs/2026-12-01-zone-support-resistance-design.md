@@ -92,11 +92,11 @@ claim is "a **fresh ∧ intact ∧ newest** return reacts more than a used or br
 group is the **same conditioning event** — "price returned to a prior base/pivot" — and only the
 filter differs:
 
-| Group | Definition | If the user is right |
-|---|---|---|
-| **FRESH∧INTACT** | first re-entry of a never-closed-through zone, newest governing it | strongest rejection |
-| **MITIGATED** | a **2nd+** re-entry of the *same* zone (orders spent) | weaker |
-| **BROKEN** | a re-entry of a zone that had already closed through earlier | ~none |
+| Group            | Definition                                                         | If the user is right |
+|------------------|--------------------------------------------------------------------|----------------------|
+| **FRESH∧INTACT** | first re-entry of a never-closed-through zone, newest governing it | strongest rejection  |
+| **MITIGATED**    | a **2nd+** re-entry of the *same* zone (orders spent)              | weaker               |
+| **BROKEN**       | a re-entry of a zone that had already closed through earlier       | ~none                |
 
 Primary statistic: **within-zone, paired by `zone_id`** — touch #1 vs touch #2+ of the *same*
 box. This is a cleaner match than any cross-day transplant: identical price, identical box, only
@@ -128,16 +128,16 @@ Significance & discipline:
 
 ## 7. Parameters (defaults, all overridable)
 
-| Knob | Default | Meaning |
-|---|---|---|
-| `k` | 3 | pivot confirmation lag (repo standard) |
-| `base_min_bars` | 3 | min bars parked to call it a consolidation |
-| `base_width` | 0.5 · ATR | max range of the pocket |
-| `dep` | 0.5 · ATR | close beyond the box to arm the zone |
-| `tol` | 0.25 · ATR | half-band / re-entry tolerance |
-| horizons | (3, 12) | 15m / 60m |
-| break measure | **close** beyond far edge | wick-in allowed |
-| touch measure | **wick** reaches near edge | first entry counts |
+| Knob            | Default                    | Meaning                                    |
+|-----------------|----------------------------|--------------------------------------------|
+| `k`             | 3                          | pivot confirmation lag (repo standard)     |
+| `base_min_bars` | 3                          | min bars parked to call it a consolidation |
+| `base_width`    | 0.5 · ATR                  | max range of the pocket                    |
+| `dep`           | 0.5 · ATR                  | close beyond the box to arm the zone       |
+| `tol`           | 0.25 · ATR                 | half-band / re-entry tolerance             |
+| horizons        | (3, 12)                    | 15m / 60m                                  |
+| break measure   | **close** beyond far edge  | wick-in allowed                            |
+| touch measure   | **wick** reaches near edge | first entry counts                         |
 
 ## 8. Out of scope (YAGNI)
 

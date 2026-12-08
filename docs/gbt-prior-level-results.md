@@ -37,35 +37,68 @@ are implemented verbatim in the runner — not restated here.
 
 | Cut          | n     | EV net (bps) | target-reach | avg R   | median hold | flat share |
 |--------------|-------|--------------|--------------|---------|-------------|------------|
-| primary/k2   | 2,919 | **−1.71**    | 0.270        | −0.063  | 21          | 0.116      |
-| primary/k3   | 2,173 | **−2.08**    | 0.169        | −0.069  | 26          | 0.164      |
+| primary/k2   | 2,952 | **−1.57**    | 0.272        | −0.059  | 21          | 0.115      |
+| primary/k3   | 2,183 | **−2.01**    | 0.170        | −0.067  | 26          | 0.164      |
 
 **Matched controls (k=2):**
 
 | Cut                      | n     | EV net (bps) | target-reach | avg R  | median hold |
 |--------------------------|-------|--------------|--------------|--------|-------------|
-| primary/k2 (real)        | 2,919 | −1.71        | 0.270        | −0.063 | 21          |
-| inversion (C1)           | 2,941 | **−0.72**    | 0.287        | −0.017 | 20          |
-| shuffled-label null (C2) | 3,170 | **−1.39**    | 0.271        | −0.060 | 21          |
+| primary/k2 (real)        | 2,952 | −1.57        | 0.272        | −0.059 | 21          |
+| inversion (C1)           | 2,910 | **−0.93**    | 0.287        | −0.015 | 20          |
+| shuffled-label null (C2) | 3,174 | **−2.22**    | 0.268        | −0.070 | 21          |
 
-Cost stress on the headline: **−2.86 bps** at 2× cost. Deflated-Sharpe detail: trade-Sharpe −0.032,
-**DSR 0.0125** at 2 honest trials; fold EV sign-consistency **0.833 over 6 folds**.
+Cost stress on the headline: **−2.6 bps** at 2× cost. Deflated-Sharpe detail: trade-Sharpe −0.029,
+**DSR 0.017** at 2 honest trials; fold EV sign-consistency **0.833 over 6 folds**.
 
-Per-side (transparency, not a gate): primary/k2/long = −2.13 bps (1,467), primary/k2/short = −1.28 bps (1,452).
+*(All figures are the 2026-12-08 rebuilt-cache run — EMA250 columns now in `X` — identical to notebook
+`08_gbt_prior_level_signal.ipynb`.)*
+
+Per-side (transparency, not a gate): primary/k2/long = −2.08 bps (1,509), primary/k2/short = −1.03 bps (1,443).
 
 **Verdict: `supported = False`** — failing clauses (each derived from the numbers above):
 
-1. **Primary EV:** −1.71 bps at k=2, −2.08 bps at k=3 — not positive at either reward multiple.
-2. **Cost stress:** −2.86 bps at 2× cost — the negative EV is not a thin edge cost could preserve.
-3. **Deflated Sharpe:** 0.0125 (trade-Sharpe −0.032) — under 0.5, and deflation is barely engaged at
+1. **Primary EV:** −1.57 bps at k=2, −2.01 bps at k=3 — not positive at either reward multiple.
+2. **Cost stress:** −2.6 bps at 2× cost — the negative EV is not a thin edge cost could preserve.
+3. **Deflated Sharpe:** 0.017 (trade-Sharpe −0.029) — under 0.5, and deflation is barely engaged at
    only 2 trials, so this is a genuinely flat result, not a heavily-penalised one.
-4. **Mode-inversion (C1):** trading *against* the model (−0.72 bps) loses **less** than trading with
-   it (−1.71 bps) — the learned sign is backwards, not merely weak.
-5. **Shuffled-label null (C2):** the real signal (−1.71 bps) does **not** beat retraining on permuted
-   targets (−1.39 bps) — this study's most important control fails outright: no learned edge
-   separates from noise.
+4. **Mode-inversion (C1):** trading *against* the model (−0.93 bps) loses **less** than trading with
+   it (−1.57 bps) — the learned sign is backwards, not merely weak.
+5. **Shuffled-label null (C2):** the real signal (−1.57 bps) does beat retraining on permuted targets
+   (−2.22 bps) by ~0.65 bps — but **both books are deeply negative**, so "beating the null" only means
+   being less wrong than noise, not holding a positive edge.
 6. Fold EV sign-consistency (0.833 over 6 folds) nominally clears 0.60 — but only as agreement on a
    **negative** number across folds; the model is reliably wrong, not intermittently right.
+
+### EMA250 confirmatory control (`--ema250-confirm`) — logged 2026-12-08
+
+The `dist_ema_250_atr` / `ema250_slope` trend-filter columns now **ship in the rebuilt cache**
+(`build_cache.py --force`, 2026-12-08): both are in `SPECS` (111) and both survive the stationarity
+gate, so they are already in the model's `X`. The control therefore runs as an ablation — fit the
+primary battery on full `X`, on `X` minus both EMA250 columns, and on `X` minus `dist_ema_250_atr`
+alone — and flags a *setup flip* when a reward cell's net-EV sign changes versus full `X`.
+
+| Config (`--ema250-confirm`, 60m, 1× cost) | k | n     | EV net (bps) | flip vs baseline |
+|-------------------------------------------|---|-------|--------------|------------------|
+| with_all (baseline, EMA250 in `X`)        | 2 | 2,952 | **−1.57**    | —                |
+| with_all                                  | 3 | 2,183 | **−2.01**    | —                |
+| without both EMA250 columns               | 2 | 2,952 | −1.57        | same             |
+| without both EMA250 columns               | 3 | 2,183 | −2.01        | same             |
+| without `dist_ema_250_atr` only           | 2 | 2,952 | −1.57        | same             |
+| without `dist_ema_250_atr` only           | 3 | 2,183 | −2.01        | same             |
+
+**Verdict: no setup flips.** Removing the trend-filter columns leaves the trade book byte-identical
+(same `n`, same EV to the cent), so `dist_ema_250_atr` contributes nothing to the calibrated-bracket
+decisions — it is **not decisive**. The baseline is itself already null (EV < 0 at both k,
+`supported = False`), so there is no positive edge for the filter to overturn. Reproduce:
+`.venv/Scripts/python.exe scripts/gbt_signal_study.py --ema250-confirm`.
+
+Two notes: (1) the headline grid and controls above are that same 2026-12-08 rebuilt-cache run, so the
+`with_all` figures here match the headline exactly (−1.57 / −2.01 bps, n 2,952 / 2,183); the earlier
+2026-12-07 pre-rebuild run differed in the last decimals because the feature frame shifted. (2) The
+control reports DSR 0.017 / 0.004 / 0.002 across the three configs; that spread is a `config.TRIALS`
+inflation artifact from three sequential `run()` calls in one process, **not** a change in the
+(trade-identical) books — see spec §4.8.
 
 ## Interpretation
 
@@ -74,10 +107,11 @@ Per-side (transparency, not a gate): primary/k2/long = −2.13 bps (1,467), prim
    model was built to rediscover. At 60m on the full frame it does not reappear: the level columns
    are diluted across 110 mostly-momentum/trend features already shown null elsewhere in the repo,
    and the day-end-capped bracket does not hold the continuation long enough to pay for the stop.
-2. **It is worse than a coin flip, not a near-miss.** Both decisive controls fail *backwards* —
-   the inversion book beats the real book, and the shuffled-label book ties it. This is not a real
-   edge trimmed to zero by cost; it is the absence of one, with a slight negative tilt the model
-   confidently fitted to sample noise.
+2. **It is worse than a coin flip, not a near-miss.** The decisive C1 inversion control fails
+   *backwards* — trading against the model (−0.93 bps) beats trading with it (−1.57 bps); the C2
+   shuffled book is more negative still (−2.22 bps), so the real signal only "beats" noise by being
+   less wrong. This is not a real edge trimmed to zero by cost; it is the absence of one, with a
+   slight negative tilt the model confidently fitted to sample noise.
 3. **No horizon/direction rescue.** Both k (2 and 3) lose, both sides lose, and the stressed and
    undeflated EVs point the same way. Nothing here is a directional carve waiting for the right
    filter — the whole battery is coherently null.

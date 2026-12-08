@@ -34,18 +34,18 @@ secondary target.
 
 ## 2. Definitions (fixed, not searched)
 
-| Knob            | Value                                                                                                          | Source / rationale                                                                       |
-|-----------------|----------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------|
-| Prior-day level | `prev_high = groupby(trading_day).high.max().shift(1)`, likewise `prev_low = …low.min().shift(1)`              | Causal: only the *previous* trading day's extremes are visible.                          |
-| Asia window     | `bars["session"] == "asia"` (config `00:00–08:00 Europe/London` ≈ 08:00–16:00 HKT)                             | Reuses the repo's session labelling, no re-derived clock.                                |
-| Trigger         | First Asia bar whose **close** pierces the level (strict `>` high / `<` low), **one per side per trading day** | "close beyond" + user's "first break per side" choice.                                   |
-| Entry fill      | **`open[t+1]`** (next bar's open)                                                                              | Signal on bar t cannot execute on bar t; matches `make_labels` convention. No lookahead. |
-| Fade direction  | short the up-break, long the down-break                                                                        | The reversal premise.                                                                    |
-| Target          | **dynamic M5 EMA100**: `close.ewm(span=100, adjust=False).mean()`, touched on the current bar                  | "hold until price touches the 100EMA"; the line moves every bar.                         |
-| Stop            | **breakout bar's extreme**: up-break → that bar's `high`; down-break → that bar's `low`                        | User's "beyond the breakout bar's extreme" choice.                                       |
-| Same-day flat   | no new entry / forced exit inside `config.FLAT_BUFFER_BARS` (30m) of day end; hard flat at `bar_from_end == 0` | Reuses `config` intraday rule. Asia sits mid-day so this rarely bites.                   |
-| Cost            | `config.COST_ROUNDTURN` per round turn; net EV in bps, re-checked at `config.COST_STRESS_MULT = 2`             | Repo cost model.                                                                         |
-| Warm-up         | skip bars before EMA100 is populated (`min_periods` on the EWM)                                                | No trade on a NaN anchor.                                                                |
+| Knob            | Value                                                                                                                                                                                                                                       | Source / rationale                                                                       |
+|-----------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------|
+| Prior-day level | `prev_high = groupby(trading_day).high.max().shift(1)`, likewise `prev_low = …low.min().shift(1)`                                                                                                                                           | Causal: only the *previous* trading day's extremes are visible.                          |
+| Asia window     | `bars["session"] == "asia"` (config `00:00–08:00 Europe/London` ≈ 08:00–16:00 HKT)                                                                                                                                                          | Reuses the repo's session labelling, no re-derived clock.                                |
+| Trigger         | First Asia bar whose **close** pierces the level (strict `>` high / `<` low), **one per side per trading day**                                                                                                                              | "close beyond" + user's "first break per side" choice.                                   |
+| Entry fill      | **`open[t+1]`** (next bar's open)                                                                                                                                                                                                           | Signal on bar t cannot execute on bar t; matches `make_labels` convention. No lookahead. |
+| Fade direction  | short the up-break, long the down-break                                                                                                                                                                                                     | The reversal premise.                                                                    |
+| Target          | **dynamic M5 EMA100**: `close.ewm(span=100, adjust=False).mean()`, touched on the current bar                                                                                                                                               | "hold until price touches the 100EMA"; the line moves every bar.                         |
+| Stop            | **breakout bar's extreme**: up-break → that bar's `high`; down-break → that bar's `low`                                                                                                                                                     | User's "beyond the breakout bar's extreme" choice.                                       |
+| Same-day flat   | no new entry / forced exit inside `config.FLAT_BUFFER_BARS` (6 bars = 30m) of day end; hard flat at `bar_from_end == 0`                                                                                                                     | Reuses `config` intraday rule. Asia sits mid-day so this rarely bites.                   |
+| Cost            | `config.COST_ROUNDTURN` per round turn; net EV in bps, re-checked at `config.COST_STRESS_MULT = 2`                                                                                                                                          | Repo cost model.                                                                         |
+| Warm-up         | EMA100 = `close.ewm(span=100, adjust=False).mean()` on the **continuous cross-day** series — `adjust=False` is non-null from bar 0 (no `min_periods` starvation), and it must not be reset per day or the anchor restarts at each Asia open | No trade on a NaN / freshly-restarted anchor.                                            |
 
 ## 3. Study object: the path-aware fade trade
 
@@ -109,7 +109,8 @@ The hypothesis is **supported** only if the combined fade clears **ALL** of:
    is ≤ 0).
 4. **Walk-forward sign consistency:** the EV sign holds in ≥
    `config.STABILITY_MIN_SIGN_CONSISTENCY` (0.60) of purged folds.
-5. **Deflated Sharpe:** positive at the honest `n_trials`.
+5. **Deflated Sharpe:** exceeds **0.5** at the honest `n_trials` (aligned to the
+   continuation/ICT/GBT/Fib verdict bar).
 
 Any failed clause is recorded as a **null with the same transparency** (the §4 tables printed
 for the failing cut). A pass is a *candidate*, not a strategy — no PnL productionising in

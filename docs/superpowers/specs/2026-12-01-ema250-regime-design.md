@@ -38,10 +38,10 @@ Deliberately **fixed by prior conversation** (not re-litigated here):
 Two declared columns, added to `SPECS` (family, formula) and produced by the existing family
 builders. Both use `adjust=False` EWM so the central truncation/mutation leak tests hold exactly.
 
-| Name              | Family           | Formula                              | Builder          |
-|-------------------|------------------|--------------------------------------|------------------|
-| `dist_ema_250_atr`| `mean_reversion` | `(close - EMA250) / ATR14`           | `_mean_reversion`|
-| `ema250_slope`    | `trend`          | `(EMA250 - EMA250[-12]) / ATR14`     | `_trend`         |
+| Name               | Family           | Formula                          | Builder           |
+|--------------------|------------------|----------------------------------|-------------------|
+| `dist_ema_250_atr` | `mean_reversion` | `(close - EMA250) / ATR14`       | `_mean_reversion` |
+| `ema250_slope`     | `trend`          | `(EMA250 - EMA250[-12]) / ATR14` | `_trend`          |
 
 `EMA250 = close.ewm(span=250, adjust=False).mean()`; `ATR14 = MS.atr(df, 14).replace(0.0, np.nan)`.
 
@@ -112,7 +112,8 @@ everywhere, Stage 2 is still run (to record the null) but is expected to fail th
      result sits outside the whole-day-rotation null at the 5% level.
   3. **Walk-forward sign consistency:** `evaluation.purged_walk_forward` folds retain the same
      EV sign in ≥ `config.STABILITY_MIN_SIGN_CONSISTENCY` of them.
-  4. **Deflated Sharpe:** `evaluation.deflated_sharpe` is positive at the honest `n_trials`.
+  4. **Deflated Sharpe:** `evaluation.deflated_sharpe` exceeds **0.5** at the honest `n_trials`
+     (aligned to the continuation/ICT/GBT/Fib verdict bar — a common definition across trade studies).
 
 - **Two controls that actually decide it** (every claim in this repo ships with a matched
   placebo; the verdict is meaningless without them):
@@ -154,16 +155,16 @@ beside it. A cell that fails any clause is recorded as a null with the same tran
 
 ## 7. Parameters (defaults, all overridable)
 
-| Knob                | Default            | Meaning                                        |
-|---------------------|--------------------|------------------------------------------------|
-| `ema_span`          | 250                | EWM span on the M5 close (≈ 1 trading day)     |
-| `slope_lookback`    | 12 bars (1h)       | differencing window for `ema250_slope`          |
-| near/far cut `K`    | 2.0 ATR (sweep 1–3)| absolute `|dist|` split, in ATR units           |
-| atr_n               | 14                 | Wilder ATR for normalisation                    |
-| tod bucket          | trading-day hour   | HKT `bars["hour"]`; 8–9 HKT reported explicitly |
-| horizons            | `config.HORIZONS`  | 5m/10m/15m/30m/60m                             |
-| cost                | `COST_ROUNDTURN/mean(close)` ≈ 1.6 bps | + a 2× stress run           |
-| sign consistency    | `STABILITY_MIN_SIGN_CONSISTENCY` (0.60) | walk-forward fold agreement |
+| Knob             | Default                                    | Meaning                                              |
+|------------------|--------------------------------------------|------------------------------------------------------|
+| `ema_span`       | 250                                        | EWM span on the M5 close (≈ 1 trading day)           |
+| `slope_lookback` | 12 bars (1h)                               | differencing window for `ema250_slope`               |
+| near/far cut `K` | 2.0 ATR (sweep 1–3)                        | absolute `                                           |dist|` split, in ATR units           |
+| atr_n            | 14                                         | Wilder ATR for normalisation                         |
+| tod bucket       | trading-day hour                           | HKT `bars["hour"]`; 8–9 HKT reported explicitly      |
+| horizons         | `config.HORIZONS`                          | 5m/10m/15m/30m/60m                                   |
+| cost             | `COST_ROUNDTURN/mean(close)` ≈ **1.0 bps** | MGC $0.38/oz ÷ ~$3,926 mean close; + a 2× stress run |
+| sign consistency | `STABILITY_MIN_SIGN_CONSISTENCY` (0.60)    | walk-forward fold agreement                          |
 
 ## 8. Out of scope (YAGNI)
 

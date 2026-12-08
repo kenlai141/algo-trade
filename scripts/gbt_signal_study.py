@@ -380,3 +380,121 @@ def run(bars: pd.DataFrame | None = None, X: pd.DataFrame | None = None,
                "dsr": dsr, "ev_stressed_bps": s2["ev_net_bps"], "n_trials": config.TRIALS,
                "mode_inversion_bps": inv["ev_net_bps"], "shuffled_null_bps": null["ev_net_bps"]}
     return {"grid": grid, "controls": controls, "trades": ptr, "verdict": verdict}
+
+
+# ------------------------------------------------------- EMA250 confirmatory control
+EMA250_COLS = ("ema250_slope", "dist_ema_250_atr")
+
+
+def _ev_by_k(res: pd.DataFrame) -> dict:
+    """{k: ev_net_bps} for the primary grid rows, keyed off the `primary/kN` tag."""
+    out = {}
+    for _, row in res["grid"].iterrows():
+        tag = str(row["tag"])
+        if "k" in tag:
+            out[float(tag.split("k")[-1])] = float(row["ev_net_bps"])
+    return out
+
+
+def ema250_confirm(bars=None, X=None, y=None, *, horizon: str = "60m", cost_mult: float = 1.0,
+                   seed: int = 0, fold_kw: dict | None = None,
+                   ct_kw: dict | None = None) -> dict:
+    """Spec §4.2 EMA250 control, recast as an ablation now the cache carries both features.
+
+    The rebuilt features_stationary includes ema250_slope + dist_ema_250_atr and they survived
+    the stationarity gate, so the default X ALREADY contains them - the control cannot "add"
+    them to a set lacking them. It instead answers the same question the spec posed (does the
+    EMA250 trend filter flip any setup?) by fitting the primary battery three ways and diffing:
+      with_all   - full feature set (baseline, includes EMA250)
+      without_pair - both EMA250 columns dropped
+      without_dist - only dist_ema_250_atr dropped (the specific feature the question names)
+    A setup is 'flipped' when its net-EV sign, or the overall supported verdict, changes
+    relative to with_all. Nothing is tuned out-of-sample; each is a distinct scored variant.
+    """
+    if bars is None:
+        bars = _load_cache_frames()
+    if "atr300" not in bars.columns:
+        bars = add_atr300(bars)
+    if X is None:
+        X = _feature_matrix(bars)
+    if y is None:
+        y = make_target(bars, horizon)
+    present = [c for c in EMA250_COLS if c in X.columns]
+    if not present:
+        raise RuntimeError(
+            f"EMA250 columns {list(EMA250_COLS)} absent from X - feature-cache is stale; "
+            "rerun scripts/build_cache.py --force first")
+    common = dict(bars=bars, y=y, horizon=horizon, cost_mult=cost_mult, seed=seed,
+                  fold_kw=fold_kw, ct_kw=ct_kw)
+
+    def _drop(cols):
+        return run(X=X.drop(columns=[c for c in cols if c in X.columns]), **common)
+
+    with_all = run(X=X, **common)
+    without_pair = _drop(present)
+    without_dist = _drop(["dist_ema_250_atr"])
+
+    base_ev = _ev_by_k(with_all)
+    report = {"present": present, "with_all": with_all,
+              "without_pair": without_pair, "without_dist": without_dist, "flips": []}
+    for name, res in (("without_pair", without_pair), ("without_dist", without_dist)):
+        cmp_ev = _ev_by_k(res)
+        for k, ev in base_ev.items():
+            other = cmp_ev.get(k, float("nan"))
+            flipped = bool(ev == ev and other == other and (ev > 0) != (other > 0))
+            report["flips"].append({"config": name, "k": k, "ev_with_bps": ev,
+                                    "ev_without_bps": other, "sign_flip": flipped})
+    report["supported"] = {c["name"]: c for c in (
+        {"name": "with_all", "v": with_all["verdict"]["supported"],
+         "dsr": with_all["verdict"]["dsr"]["dsr"]},
+        {"name": "without_pair", "v": without_pair["verdict"]["supported"],
+         "dsr": without_pair["verdict"]["dsr"]["dsr"]},
+        {"name": "without_dist", "v": without_dist["verdict"]["supported"],
+         "dsr": without_dist["verdict"]["dsr"]["dsr"]})}
+    return report
+
+
+def _print_confirm(rep: dict) -> None:
+    print("=== GBT EMA250 confirmatory control (ablation) ===")
+    print(f"EMA250 cols present in X: {rep['present']}")
+    w = rep["with_all"]["grid"]
+    print("\nWITH EMA250 (baseline):")
+    print(w.to_string(index=False))
+    for nm in ("without_pair", "without_dist"):
+        print(f"\n{nm.replace('_', ' ').upper()}:")
+        print(rep[nm]["grid"].to_string(index=False))
+    print("\nverdicts (supported / DSR):")
+    for nm, d in rep["supported"].items():
+        print(f"  {nm:14s} supported={d['v']}  dsr={d['dsr']:.3f}")
+    print("\nsetup sign-flips vs baseline (per k):")
+    any_flip = False
+    for f in rep["flips"]:
+        print(f"  {f['config']:14s} k={f['k']:g}: with {f['ev_with_bps']:+6.2f}bps -> "
+              f"without {f['ev_without_bps']:+6.2f}bps  {'FLIP' if f['sign_flip'] else 'same'}")
+        any_flip = any_flip or f["sign_flip"]
+    print("\nRESULT:", "dist_ema_250_atr FLIPS at least one setup" if any_flip else
+          "no setup flips on removing the EMA250 columns (trend filter is not decisive)")
+
+
+def main() -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="GBT prior-level signal study runner")
+    ap.add_argument("--horizon", default="60m", choices=sorted(LABEL_HORIZONS))
+    ap.add_argument("--cost-mult", type=float, default=1.0)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--ema250-confirm", action="store_true",
+                    help="run the EMA250 confirmatory ablation (with vs without the trend filter)")
+    a = ap.parse_args()
+    if a.ema250_confirm:
+        rep = ema250_confirm(horizon=a.horizon, cost_mult=a.cost_mult, seed=a.seed)
+        _print_confirm(rep)
+        return 0
+    res = run(horizon=a.horizon, cost_mult=a.cost_mult, seed=a.seed)
+    print(res["grid"].to_string(index=False))
+    print(res["controls"].to_string(index=False))
+    print("verdict:", res["verdict"])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

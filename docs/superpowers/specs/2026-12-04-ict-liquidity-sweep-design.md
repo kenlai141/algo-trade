@@ -30,6 +30,12 @@ publishable outcome.
 > repo-wide standard for **every** hypothesis study (established by the continuation study and binding
 > on all future ones), so EV, R-multiples and hit rates stay directly comparable across hypotheses.
 > A new study may only change the *trigger* and the *reward multiple k*, never the risk unit.
+>
+> **Warm-up invariant (Asia must have data).** `ATR(300)` and `ATR(14)` are computed on the **continuous
+> cross-day** M5 series, never reset per `trading_day`. A trading day is only 276 M5 bars < 300, so a
+> per-day `ATR(300)` would be identically NaN and no Asia entry could ever carry a risk unit; computed
+> globally it warms once at bar 300 (≈ 2025-01-03 07:55), so Asia entries are populated from the 2nd
+> trading day and only the first day's ~60 Asia bars are warm-up NaN.
 
 | Knob                          | Value                                                                                                                                                                            | Source / rationale                                                                                                                    |
 |-------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------|

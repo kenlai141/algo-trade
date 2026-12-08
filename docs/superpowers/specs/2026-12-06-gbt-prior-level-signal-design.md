@@ -37,6 +37,16 @@ Bar size, instrument, cost surface and the purged walk-forward protocol are unch
 > opts into the per-trade bracket explicitly, because `evaluation.backtest` is a position-path
 > engine with no stop and would otherwise not be comparable to the continuation/ICT results.
 > A new study may only change the *trigger* and the reward multiple `k`, never the risk unit.
+>
+> **Warm-up invariant (Asia must have data).** `ATR(300)`/`ATR(14)` and the `dist_ema_250_atr` /
+> `ema250_slope` features are built on the **continuous cross-day** M5 series, never reset per
+> `trading_day`. A trading day is only 276 M5 bars < 300, so a per-day `ATR(300)` is identically NaN
+> and an EMA250 restarted per day is not a 250-bar trend reference; continuously `ATR(300)` warms once
+> at bar 300 (≈ 2025-01-03 07:55) and `ewm(span=250, adjust=False)` is non-null from bar 0, so Asia
+> bars carry valid indicators from day 2 (only day 1's ~60 Asia bars are ATR warm-up NaN). NOTE: these
+> EMA250 columns are only on disk after `build_cache.py --force` — the pre-rebuild
+> `features_stationary.parquet` omits them (see §5), so an Asia entry read off the stale cache would
+> silently lose the trend-distance axis.
 
 | Knob             | Value                                                                                                                                   | Source / rationale                                                                |
 |------------------|-----------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------|
@@ -135,6 +145,20 @@ tuned on out-of-sample data.
 6. **Shuffled-label null:** retrain the identical model on permuted targets. If *that* trades as well,
    what looked like signal is leakage or luck — this is the study's single most important control.
 7. **No-lookahead:** an entry decided at bar `t` must be unchanged when all bars after `t` are mutated.
+8. **EMA250 confirmatory control (trend filter).** `dist_ema_250_atr` and `ema250_slope` now
+   **ship in the current cache**: after `build_cache.py --force` both are registered in `SPECS`
+   (111 columns) and both survive the stationarity gate, so they are already present in the model's
+   `X`. The §1 warm-up caveat is therefore satisfied and the control can no longer *add* them to a
+   set that lacked them — it runs as an **ablation** via `scripts/gbt_signal_study.py --ema250-confirm`:
+   fit the primary battery three ways (full `X`; `X` minus both EMA250 columns; `X` minus
+   `dist_ema_250_atr` alone) and flag a *setup flip* when a reward cell's net-EV sign, or the
+   overall `supported` verdict, changes versus full `X`. Outcome (logged in
+   [`docs/gbt-prior-level-results.md`](../../gbt-prior-level-results.md)): **no setup flips** —
+   removing the trend-filter columns leaves the trade book byte-identical, so `dist_ema_250_atr`
+   is not decisive. Method caveat: `run()` increments the shared `config.TRIALS` on every scored
+   variant, so the three in-process configs report a monotonically shrinking DSR purely from
+   trial-count inflation, *not* from any change in the trades — read the trade identity, not the
+   DSR delta, as the evidence.
 
 A clean null is an acceptable, publishable outcome; the verdict is *derived* from these numbers and
 never typed into the report.
@@ -147,7 +171,7 @@ never typed into the report.
 | `tests/test_features.py`                    | six feature tests + registry-membership assertion (written first)                                  |
 | `scripts/gbt_signal_study.py`               | owns all scoring: per-fold model fit → out-of-fold score → bracket trades → gates → verdict dict   |
 | `tests/test_gbt_signal_study.py`            | pure-function tests: fold disjointness, bracket geometry, shuffled-null dominance (loaded by path) |
-| `notebooks/08_gbt_prior_level_signal.ipynb` | rendered report via `nb_build_gbt.py` + `build_gbt_notebook.py` (later step)                       |
+| `notebooks/08_gbt_prior_level_signal.ipynb` | rendered report via `nb_build_gbt.py` + `build_gbt_notebook.py` — built & executed on the 2026-12-08 cache |
 
 Cache note: **`scripts/build_cache.py --force` (≈425 s) is mandatory before this study runs off
 parquet, independent of the six new features.** Audited at spec time, `SPECS` declared 103 columns
@@ -159,3 +183,8 @@ never take the parquet frame wholesale. The same rebuild is what lands the six n
 columns; a stationarity-gate drop of one of them is a possible *outcome*, not a build failure — and
 must be reported, not hidden. While iterating, the study may recompute features in-memory from
 cached bars and skip the rebuild entirely.
+
+**Status (2026-12-08):** the `--force` rebuild has since been run, so `features_stationary.parquet`
+now carries the full `SPECS` frame including the EMA250 columns (`dist_ema_250_atr`/`ema250_slope`,
+both surviving the stationarity gate); the notebook above and `docs/gbt-prior-level-results.md` are
+rendered from that rebuilt cache.

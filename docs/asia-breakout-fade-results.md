@@ -13,37 +13,41 @@ not restated here.
 
 ## Setup
 
-| Item            | Value                                                                                                                                |
-|-----------------|--------------------------------------------------------------------------------------------------------------------------------------|
-| Data            | `data_cache/bars.parquet` — 132,671 bars, 491 trading days, XAUUSD M5 (naive HKT)                                                    |
-| Anchor          | `ema100 = close.ewm(span=100, adjust=False).mean()` (computed inline, no cache rebuild)                                              |
-| Prior-day level | `groupby(trading_day).high.max().shift(1)` / `.low.min().shift(1)` — strictly causal                                                 |
-| Session         | `bars["session"] == "asia"` (00:00–08:00 London); C1 control uses every non-Asia bucket                                              |
-| Trigger         | First bar per side per day to **close** strictly beyond the level; entry `open[t+1]`                                                 |
-| Exit            | Target = dynamic EMA100 touch; stop = breakout bar's extreme; stop checked before target                                             |
-| Cost            | `COST_ROUNDTURN` = $0.40/round-turn; re-checked at `COST_STRESS_MULT = 2×`                                                           |
-| Intraday        | flat inside `FLAT_BUFFER_BARS = 6` (30 min) of day end; never cross the trading day                                                  |
-| Controls        | C1 non-Asia placebo · C2 join-the-break (mirrored geometry: opposite-extreme stop, 2R continuation)                                  |
-| Validation      | 6-fold purged walk-forward EV sign-consistency (`STABILITY_MIN_SIGN_CONSISTENCY = 0.60`) + Deflated Sharpe at honest `config.TRIALS` |
+| Item            | Value                                                                                                                                          |
+|-----------------|------------------------------------------------------------------------------------------------------------------------------------------------|
+| Data            | `data_cache/bars.parquet` — 132,671 bars, 491 trading days, XAUUSD M5 (naive HKT)                                                              |
+| Anchor          | `ema100 = close.ewm(span=100, adjust=False).mean()` (computed inline, no cache rebuild)                                                        |
+| Prior-day level | `groupby(trading_day).high.max().shift(1)` / `.low.min().shift(1)` — strictly causal                                                           |
+| Session         | `bars["session"] == "asia"` (00:00–08:00 London); C1 control uses every non-Asia bucket                                                        |
+| Trigger         | First bar per side per day to **close** strictly beyond the level; entry `open[t+1]`                                                           |
+| Exit            | Target = dynamic EMA100 touch; stop = breakout bar's extreme; stop checked before target                                                       |
+| Cost            | `COST_ROUNDTURN` = $0.38/round-turn; re-checked at `COST_STRESS_MULT = 2×`                                                                     |
+| Intraday        | flat inside `FLAT_BUFFER_BARS = 6` (30 min) of day end; never cross the trading day                                                            |
+| Controls        | C1 non-Asia placebo · C2 join-the-break (mirrored geometry: opposite-extreme stop, 2R continuation)                                            |
+| Validation      | 6-fold purged walk-forward EV sign-consistency (`STABILITY_MIN_SIGN_CONSISTENCY = 0.60`) + Deflated Sharpe (`> 0.5`) at honest `config.TRIALS` |
 
 ## Results (`scripts/asia_breakout_fade_study.py`, combined book)
 
 | Cut                    | n   | EV net (bps) | target-reach rate | avg R  | mean entry dist→EMA100 (ATR) |
 |------------------------|-----|--------------|-------------------|--------|------------------------------|
-| asia/fade (hypothesis) | 234 | **−0.59**    | 0.107             | −2.198 | 4.27                         |
-| nonasia/fade (C1)      | 440 | +0.45        | 0.084             | −1.894 | 4.88                         |
-| asia/join (C2)         | 237 | **+0.65**    | 0.329*            | −0.418 | 4.27                         |
+| asia/fade (hypothesis) | 234 | **−0.54**    | 0.107             | −2.108 | 4.27                         |
+| nonasia/fade (C1)      | 440 | +0.51        | 0.084             | −1.813 | 4.88                         |
+| asia/join (C2)         | 237 | **+0.71**    | 0.329*            | −0.398 | 4.27                         |
 
 \*For the join row, "target-reach" is the **2R continuation**-reach rate (the join has no EMA100 target).
 
-Per-side (transparency, not a gate): asia/fade/short = −0.97 bps (146), asia/fade/long = +0.04 bps (88).
+*Numbers re-run 2026-12-08 on the current cache/config (EVs net of the $0.38/oz round-turn); the null
+conclusion is unchanged from the original 2026-12-02 write-up.*
+
+Per-side (transparency, not a gate): asia/fade/short = −0.92 bps (146), asia/fade/long = +0.09 bps (88).
 
 **Verdict: `supported = False`** — every §6 clause fails, each for a real reason:
 
-1. **Cost:** headline fade EV is negative, and worse under 2× cost (−1.65 bps).
-2. **C1 (Asia-specificity):** non-Asia fades score *higher* (+0.45 vs −0.59 bps) — "Asia" carries no special edge; if anything it is the worst window.
-3. **C2 (reversal):** **joining** the break (+0.65 bps, 33% of 2R continuation) *beats* fading it. The direction is wrong — the move extends rather than reverting to the EMA.
+1. **Cost:** headline fade EV is negative, and worse under 2× cost (−1.54 bps).
+2. **C1 (Asia-specificity):** non-Asia fades score *higher* (+0.51 vs −0.54 bps) — "Asia" carries no special edge; if anything it is the worst window.
+3. **C2 (reversal):** **joining** the break (+0.71 bps, 33% of 2R continuation) *beats* fading it. The direction is wrong — the move extends rather than reverting to the EMA.
 4. Fold EV sign-consistency (0.667 over 6 folds) is the only clause that nominally clears, but on a negative-EV stream — agreement on the wrong sign.
+5. **Deflated Sharpe:** 0.093 at 3 trials — under the `> 0.5` bar.
 
 ## Interpretation
 
@@ -55,8 +59,8 @@ Per-side (transparency, not a gate): asia/fade/short = −0.97 bps (146), asia/f
    the break, opposite-extreme stop, 2R continuation target) has **positive** EV and beats the fade
    by ~1.2 bps. Prior-day breaks in the Asia session behave like genuine range extensions, not
    liquidity sweeps that mean-revert.
-3. **Not an Asia effect.** The fade is the *worst* window in Asia (−0.59 bps) and mildly positive
-   elsewhere (+0.45 bps) — the exact opposite of "Asia is where these breaks reverse." Whatever
+3. **Not an Asia effect.** The fade is the *worst* window in Asia (−0.54 bps) and mildly positive
+   elsewhere (+0.51 bps) — the exact opposite of "Asia is where these breaks reverse." Whatever
    weak structure exists is generic intraday behaviour, not the proposed Asian-session reversal.
 4. **Consistent with the project's prior nulls.** This mirrors the zone S/R finding (extracted
    levels carry no reversal edge — the "reversal" was local-extreme conditioning) and the RL result
@@ -67,7 +71,7 @@ Per-side (transparency, not a gate): asia/fade/short = −0.97 bps (146), asia/f
 ## Before retrying (if ever)
 
 - **Flip the direction.** The C2 evidence says the break *extends*; a continuation rule (join, or
-  a breakout-confirmation entry) is where any residual edge would live — but the ~0.4–0.65 bps
+  a breakout-confirmation entry) is where any residual edge would live — but the ~0.5–0.7 bps
   EV is inside cost noise, so treat it as a fresh pre-registered hypothesis, not a poked bear.
 - **Re-anchor the target.** EMA100 at 8h lookback is too far for an 8h Asia session; a nearer
   anchor or an R-based target changes the reach-rate arithmetic — each variant is a new logged trial.

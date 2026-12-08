@@ -169,3 +169,39 @@ def test_adapter_events_are_labelable():
         ev = R.ADAPTERS[name](bars)
         lab = R.label_best_entry(bars, ev, lam=0.5)
         assert set(["best_offset", "oracle_mfe_r", "oracle_volpct"]) <= set(lab.columns), name
+
+
+# ------------------------------------------------- Task 4: leak-safe build_matrix
+def _labeled_events(bars, study="gbt"):
+    ev = R.label_best_entry(bars, R.ADAPTERS[study](bars), lam=0.5)
+    if not len(ev):
+        ev = R.label_best_entry(bars, R.ADAPTERS["ema250"](bars), lam=0.5)
+    return ev
+
+
+def _causal_feats(bars):
+    """A strictly backward-looking stand-in for the feature frame, using a real registry column
+    name so build_matrix keeps it; lets the test isolate build_matrix's row-si indexing."""
+    return pd.DataFrame({"dist_ema_250_atr": bars["close"].rolling(5).sum()}, index=bars.index)
+
+
+def test_matrix_shapes():
+    bars = _rich_bars()
+    ev = _labeled_events(bars)
+    X, y, pos = R.build_matrix(bars, _causal_feats(bars), ev)
+    assert len(X) == len(y) == len(pos) == len(ev)
+    assert "setup_i" in X.columns
+    assert y.name == "best_offset"
+
+
+def test_matrix_no_lookahead():
+    bars = _rich_bars()
+    ev = _labeled_events(bars)
+    if not len(ev):
+        return
+    X1, y1, p1 = R.build_matrix(bars, _causal_feats(bars), ev)
+    last_setup = int(ev["setup_i"].max())
+    b2 = bars.copy()
+    b2.loc[b2.index[last_setup + 1]:, ["high", "low", "close"]] = 1e6
+    X2, y2, p2 = R.build_matrix(b2, _causal_feats(b2), ev)
+    pd.testing.assert_frame_equal(X1, X2)   # features at rows <= setup unaffected by future bars

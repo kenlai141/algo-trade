@@ -222,3 +222,35 @@ def adapter_h12(bars):
 
 ADAPTERS = {"gbt": adapter_gbt, "h11": adapter_h11, "ema250": adapter_ema250,
             "h10": adapter_h10, "h12": adapter_h12}
+
+
+# --------------------------------------------------------- leak-safe matrix
+CONTEXT_COLS = ["ctx_volpct", "ctx_hour", "ctx_bars_from_open", "ctx_side", "ctx_strength"]
+
+
+def build_matrix(bars, feats, events):
+    """X rows = events; features read at the SETUP bar position only (row si, plus context from
+    bars.iloc[si]) -> NO lookahead. y = best_offset. pos = setup bar position (fold membership).
+
+    feats is any frame aligned to bars (row i = bar i); only its registry columns (in F.SPECS) are
+    taken, and each row is indexed positionally at si, so a value can only ever reflect data <= si.
+    """
+    day = bars["trading_day"]
+    bfo = day.groupby(day.values).cumcount().to_numpy()
+    fcols = [c for c in feats.columns if c in set(F.SPECS)]
+    base = feats[fcols].reindex(bars.index).to_numpy(float)
+    vol = bars["volpct"].to_numpy(float)
+    hr = bars["hour"].to_numpy(float)
+    rows, ys, pos = [], [], []
+    for r in events.itertuples():
+        si = int(r.setup_i)
+        strength = getattr(r, "strength", 0.0)
+        strength = float(strength) if strength == strength else 0.0
+        ctx = np.array([vol[si], hr[si], bfo[si], float(r.side), strength], dtype=float)
+        rows.append(np.concatenate([base[si], ctx]))
+        ys.append(float(r.best_offset))
+        pos.append(si)
+    X = pd.DataFrame(rows, columns=fcols + CONTEXT_COLS)
+    X["setup_i"] = pos
+    y = pd.Series(ys, name="best_offset")
+    return X, y, np.asarray(pos, dtype=int)

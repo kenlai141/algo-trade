@@ -54,6 +54,9 @@ PRIMARY_K = 2.0
 ER_HI = 0.5                 # H10 pre-registered efficiency-ratio crossing (fixed, not tuned)
 H10_VOL_MAX = 0.40          # H10 low-vol condition
 STUDIES = ("h10", "h11", "h12", "gbt", "ema250")
+# Trend/displacement columns the h10/ema250 adapters read off `bars` but bars.parquet omits; these
+# are materialised from the feature registry in _attach_setup_features (not hand-recomputed).
+SETUP_FEATURE_COLS = ("efficiency_ratio_288", "dist_ema_250_atr", "ema250_slope")
 
 
 # --------------------------------------------------------------------- volpct
@@ -455,10 +458,25 @@ def comparators(bars, events, pred_offset, *, k=PRIMARY_K, cost_mult=1.0, seed=0
 
 
 # ------------------------------------------------- Task 8: orchestration + verdict
+def _attach_setup_features(bars):
+    """The h10 and ema250 adapters read trend/displacement columns (efficiency_ratio_288,
+    dist_ema_250_atr, ema250_slope) straight off `bars`, but bars.parquet stores only OHLC + session
+    ordinals. Compute them from the canonical feature registry (F.build_features) and attach -- the
+    same move ema250_regime_study.load_frames makes. Only MISSING columns are built, so a caller that
+    already supplies them (e.g. a test fixture) is left untouched and never re-runs the engine."""
+    out = bars.copy()
+    missing = [c for c in SETUP_FEATURE_COLS if c not in out.columns]
+    if missing:
+        feats = F.build_features(out)
+        for col in missing:
+            out[col] = feats[col].reindex(out.index).to_numpy(float)
+    return out
+
+
 def _load_bars():
-    """Real-cache bars decorated with the risk/level features the harness and adapters read. Kept
+    """Real-cache bars decorated with the risk/level features and the adapter trend columns. Kept
     separate from run() so tests can inject a synthetic frame via the bars= kwarg."""
-    return add_atr300(add_ema100(add_prev_day_levels(load_frames())))
+    return _attach_setup_features(add_atr300(add_ema100(add_prev_day_levels(load_frames()))))
 
 
 def _label_diag(labeled):

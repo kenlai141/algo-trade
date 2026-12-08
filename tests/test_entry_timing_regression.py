@@ -443,3 +443,33 @@ def test_cli_parser_and_report(capsys):
     printed = capsys.readouterr().out
     assert "ENTRY-TIME REGRESSION: gbt" in printed
     assert "supported = False" in printed
+
+
+# ------------------------------------------------- Task 10: _load_bars feature wiring
+def test_attach_setup_features_wiring(monkeypatch):
+    """bars.parquet omits the trend/displacement columns the h10/ema250 adapters read, so
+    _attach_setup_features must materialise them from the feature registry (the real cache is smoke-
+    tested separately). Verified against a STUB build_features so the wiring is exercised without
+    the heavy full-registry run: columns are attached once, idempotently, and the ema250 adapter no
+    longer KeyErrors."""
+    base = _synth_bars(n_days=4, per_day=240, seed=3)
+    assert not set(R.SETUP_FEATURE_COLS) <= set(base.columns)   # not present on raw bars
+    stub = pd.DataFrame({
+        "efficiency_ratio_288": np.linspace(0.3, 0.7, len(base)),
+        "dist_ema_250_atr": np.linspace(-3.5, 3.5, len(base)),
+        "ema250_slope": np.linspace(1.0, -1.0, len(base)),
+    }, index=base.index)
+    calls = {"n": 0}
+
+    def counting(bars):
+        calls["n"] += 1
+        return stub
+    monkeypatch.setattr(R.F, "build_features", counting)
+    out = R._attach_setup_features(base)
+    assert set(R.SETUP_FEATURE_COLS) <= set(out.columns)
+    assert calls["n"] == 1
+    ev = R.ADAPTERS["ema250"](out)          # reads dist/slope -> must not raise KeyError
+    assert list(ev.columns[:4]) == ["day", "setup_i", "side", "strength"]
+    # idempotent: already-present columns are never rebuilt
+    R._attach_setup_features(out)
+    assert calls["n"] == 1

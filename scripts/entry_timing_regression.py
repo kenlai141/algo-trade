@@ -135,3 +135,90 @@ def label_best_entry(bars, events, *, lam, atr_col="atr300", vol_col="volpct"):
                      "best_offset": float(e - si), "oracle_mfe_r": mfe, "oracle_volpct": v})
     return pd.DataFrame(rows, columns=["day", "setup_i", "side", "strength", "best_entry",
                                        "best_offset", "oracle_mfe_r", "oracle_volpct"])
+
+
+# --------------------------------------------------------------- setup adapters
+def _dedup_first_run(events):
+    """One event per (day, side): keep the EARLIEST setup_i in that day/side (the head of the
+    crossing run). Overlapping setups make best_offset ambiguous, so runs collapse here."""
+    if not len(events):
+        return events[["day", "setup_i", "side", "strength"]]
+    ev = events.sort_values(["day", "side", "setup_i"]).drop_duplicates(
+        ["day", "side"], keep="first").reset_index(drop=True)
+    return ev[["day", "setup_i", "side", "strength"]]
+
+
+def _break_events(bars, *, session):
+    """Prior-day-level break events. Reuses find_breakouts (whose `side` is the FADE side); flip
+    to the continuation side, the tradable direction for both gbt and H11. Returns [day, setup_i,
+    side, strength]."""
+    bk = find_breakouts(bars, session=session)
+    rows = [{"day": r.day, "setup_i": int(r.brk_i), "side": -float(r.side),
+             "strength": 1.0} for r in bk.itertuples()]
+    return _dedup_first_run(pd.DataFrame(
+        rows, columns=["day", "setup_i", "side", "strength"]))
+
+
+def adapter_gbt(bars):
+    """Prior-level break, ANY session (the level event that motivated the GBT study). We use the
+    raw break, NOT the GBT model's own output, so entry timing is not fed a second learned signal."""
+    return _break_events(bars, session="all")
+
+
+def adapter_h11(bars):
+    """H11 prior-day-range break restricted to the Asia session (continuation)."""
+    return _break_events(bars, session="asia")
+
+
+def adapter_ema250(bars):
+    """Bars where the dual-mode position first turns non-zero (run heads); side = position sign."""
+    pos = dual_mode_position(bars["dist_ema_250_atr"], bars["ema250_slope"], K=2.0).to_numpy(float)
+    day = bars["trading_day"].to_numpy()
+    rows = []
+    for i in range(1, len(pos)):
+        if pos[i] != 0 and pos[i - 1] == 0:
+            rows.append({"day": day[i], "setup_i": i, "side": float(np.sign(pos[i])),
+                         "strength": 1.0})
+    return _dedup_first_run(pd.DataFrame(
+        rows, columns=["day", "setup_i", "side", "strength"]))
+
+
+def adapter_h10(bars):
+    """H10: first bar (per day/side) whose efficiency_ratio_288 crosses up through ER_HI while
+    volpct < H10_VOL_MAX (low-vol trend onset). side = short-horizon trend sign."""
+    er = bars["efficiency_ratio_288"].to_numpy(float)
+    vol = bars["volpct"].to_numpy(float)
+    c = bars["close"].to_numpy(float)
+    day = bars["trading_day"].to_numpy()
+    side_t = np.sign(pd.Series(c).diff(config.HORIZONS["60m"]).to_numpy())
+    rows = []
+    for i in range(289, len(c)):
+        if (np.isfinite(er[i]) and er[i] >= ER_HI and np.isfinite(vol[i])
+                and vol[i] < H10_VOL_MAX and side_t[i] != 0):
+            rows.append({"day": day[i], "setup_i": i, "side": float(side_t[i]),
+                         "strength": float(er[i])})
+    return _dedup_first_run(pd.DataFrame(
+        rows, columns=["day", "setup_i", "side", "strength"]))
+
+
+def adapter_h12(bars):
+    """H12 see-saw (discrete rule, spec §7d): first ny_am bar per day; fade the Asia move ->
+    side = -sign(Asia-session close return). One event per day."""
+    day = bars["trading_day"].to_numpy()
+    sess = bars["session"].astype(str).to_numpy()
+    c = bars["close"].to_numpy(float)
+    rows = []
+    for i in range(1, len(c)):
+        if sess[i] == "ny_am" and sess[i - 1] != "ny_am":
+            j = i - 1
+            while j >= 0 and day[j] == day[i] and sess[j] == "asia":
+                j -= 1
+            s = -np.sign(c[i - 1] - c[j + 1])
+            if s != 0:
+                rows.append({"day": day[i], "setup_i": i, "side": float(s), "strength": 1.0})
+    ev = pd.DataFrame(rows, columns=["day", "setup_i", "side", "strength"])
+    return ev.drop_duplicates("day", keep="first").reset_index(drop=True) if len(ev) else ev
+
+
+ADAPTERS = {"gbt": adapter_gbt, "h11": adapter_h11, "ema250": adapter_ema250,
+            "h10": adapter_h10, "h12": adapter_h12}

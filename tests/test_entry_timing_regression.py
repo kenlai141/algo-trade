@@ -140,3 +140,32 @@ def test_label_empty_window_drop():
                          "strength": 1.0}])
     lab = R.label_best_entry(bars, ev, lam=0.5)
     assert len(lab) == 0
+
+
+# ------------------------------------------------------- Task 3: setup adapters
+def test_adapters_shape_and_dedup():
+    bars = _rich_bars()
+    for name in ("gbt", "h11", "ema250", "h10", "h12"):
+        ev = R.ADAPTERS[name](bars)
+        assert list(ev.columns[:4]) == ["day", "setup_i", "side", "strength"], name
+        if len(ev):
+            assert ev["setup_i"].apply(lambda i: 0 <= int(i) < len(bars)).all(), name
+            assert set(ev["side"].unique()) <= {-1.0, 1.0}, name
+            # one event per (day, side): never a duplicate run head within a day/side
+            assert not ev.duplicated(["day", "side"]).any(), name
+
+
+def test_adapter_h12_one_event_per_day():
+    bars = _rich_bars()
+    ev = R.ADAPTERS["h12"](bars)
+    if len(ev):
+        assert not ev.duplicated("day").any()
+
+
+def test_adapter_events_are_labelable():
+    # every adapter's events must survive label_best_entry (produce the label columns)
+    bars = _rich_bars()
+    for name in R.STUDIES:
+        ev = R.ADAPTERS[name](bars)
+        lab = R.label_best_entry(bars, ev, lam=0.5)
+        assert set(["best_offset", "oracle_mfe_r", "oracle_volpct"]) <= set(lab.columns), name

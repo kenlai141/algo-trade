@@ -343,7 +343,8 @@ def walk_forward_models(ev_day, X, y, *, seed=0, n_folds=None, min_train_days=No
         comb = sum(preds) / len(preds)
         pred.loc[comb.index] = comb.to_numpy()
         done.append({"fold": f["fold"], "train_days": f["train_days"],
-                     "test_days": f["test_days"], "n_test": int(len(te))})
+                     "test_days": f["test_days"], "n_test": int(len(te)),
+                     "n_models_fit": len(preds), "model_errors": errs})
     return pred, done
 
 
@@ -451,3 +452,112 @@ def comparators(bars, events, pred_offset, *, k=PRIMARY_K, cost_mult=1.0, seed=0
                    dtype=float)
     out.append(_sum_row(reward_only_trades(bars, ev, rnd, k=k, cost_mult=cost_mult), "random"))
     return pd.DataFrame(out)
+
+
+# ------------------------------------------------- Task 8: orchestration + verdict
+def _load_bars():
+    """Real-cache bars decorated with the risk/level features the harness and adapters read. Kept
+    separate from run() so tests can inject a synthetic frame via the bars= kwarg."""
+    return add_atr300(add_ema100(add_prev_day_levels(load_frames())))
+
+
+def _label_diag(labeled):
+    """Label-population diagnostics: how many events survived, the spread of the best offset, and
+    (crucially) the Spearman of offset vs the entry volpct — a near-zero corr foreshadows the
+    expected null (spec §7a: the ex-post argmax is close to unpredictable)."""
+    if not len(labeled):
+        return pd.DataFrame()
+    corr = (labeled["best_offset"].corr(labeled["oracle_volpct"], method="spearman")
+            if len(labeled) > 2 else np.nan)
+    return pd.DataFrame([{"n_events": int(len(labeled)),
+                          "mean_best_offset": round(float(labeled["best_offset"].mean()), 2),
+                          "median_best_offset": float(labeled["best_offset"].median()),
+                          "corr_offset_volpct": round(float(corr), 3) if corr == corr else np.nan,
+                          "mean_oracle_mfe_r": round(float(labeled["oracle_mfe_r"].mean()), 3)}])
+
+
+def _model_metrics(y, pred, folds):
+    """Out-of-sample regression quality on the events that actually got a prediction (burn-in NaN
+    rows excluded): MAE and Spearman of predicted vs labelled offset, plus fold/model-fail counts
+    so a consistently-failing model is visible rather than silently averaged away."""
+    m = pred.dropna()
+    n_fails = int(sum(len(f.get("model_errors", [])) for f in folds))
+    if len(m) < 3:
+        return pd.DataFrame([{"n_scored": int(len(m)), "mae": np.nan, "spearman": np.nan,
+                              "n_folds": len(folds), "model_fails": n_fails}])
+    idx = m.index
+    return pd.DataFrame([{"n_scored": int(len(idx)),
+                          "mae": round(float((y[idx] - m).abs().mean()), 3),
+                          "spearman": round(float(spearmanr(m, y[idx]).statistic), 3),
+                          "n_folds": len(folds), "model_fails": n_fails}])
+
+
+def _verdict(comp, dsr, wfrac, n_folds, lam, trials):
+    """Derive `supported` from the five repo gates (spec §5). A strict AND of many conditions, so on
+    a random walk it is False -- the pre-registered, publishable NULL (spec §0). NaN-safe: every
+    comparison fails on NaN, and row-membership uses `is not None` (never a Series truth test)."""
+    def row(name):
+        m = comp[comp["comparator"] == name]
+        return m.iloc[0] if len(m) else None
+
+    def gt(a, b):                                   # strict, NaN-safe greater-than
+        return (a == a) and (b == b) and (a > b)
+    p, fx, rd = row("predicted"), row("fixed_naive"), row("random")
+    dsr_v = dsr.get("dsr", np.nan) if isinstance(dsr, dict) else np.nan
+    fx_ev = fx["ev_net_bps"] if fx is not None else np.nan
+    rd_ev = rd["ev_net_bps"] if rd is not None else np.nan
+    rd_vol = rd["mean_entry_volpct"] if rd is not None else np.nan
+    supported = bool(
+        p is not None and p["n"] >= 20
+        and gt(p["ev_net_bps"], fx_ev)              # beats the no-skill fixed entry
+        and gt(p["ev_net_bps"], rd_ev)              # beats the random placebo
+        and gt(p["ev_net_bps"], 0.0)                # positive net EV
+        and (wfrac == wfrac and wfrac >= config.STABILITY_MIN_SIGN_CONSISTENCY)
+        and (dsr_v == dsr_v and dsr_v > 0.5)        # deflated Sharpe gate
+        and rd is not None and gt(rd_vol, p["mean_entry_volpct"]))   # enters at LOWER volatility
+    return {"supported": supported, "lam": lam, "fold_sign_consistency": wfrac,
+            "n_folds": n_folds, "dsr": dsr, "n_trials": trials}
+
+
+def run(study, lam=PRIMARY_LAM, cost_mult=1.0, *, bars=None, fold_kw=None, seed=0):
+    """Full per-study experiment (spec §5). Label -> leak-safe matrix -> purged walk-forward ->
+    four comparators -> fold-DSR gates -> derived verdict. Null-framed: supported is COMPUTED, and
+    a clean null (learned timing ~= fixed ~= random) is the expected, publishable outcome.
+
+    TRIALS accounting (spec §7e): +1 for the label objective (this lam arm), +2 for the Ridge and
+    HGB heads -- both scored even though their OOS predictions are averaged into one stream. The
+    cost-stress pass (2x cost) is a robustness gate, not a new trial."""
+    if bars is None:
+        bars = _load_bars()
+    bars = add_entry_volpct(bars)
+    events = ADAPTERS[study](bars)
+    labeled = label_best_entry(bars, events, lam=lam)
+    config.TRIALS += 1                       # the label objective (lam arm) is a scored variant
+    if len(labeled) < 20:
+        return {"study": study, "lam": lam, "label_diag": _label_diag(labeled),
+                "model_metrics": pd.DataFrame(), "comparators": pd.DataFrame(),
+                "trades": pd.DataFrame(),
+                "verdict": {"supported": False, "reason": "insufficient events (<20)",
+                            "n_events": int(len(labeled)), "lam": lam}}
+    feats = _feature_matrix(bars)
+    X, y, pos = build_matrix(bars, feats, labeled)
+    pred, folds = walk_forward_models(bars["trading_day"].to_numpy()[pos], X, y,
+                                      seed=seed, **(fold_kw or {}))
+    pred_off = pred.fillna(1.0).to_numpy(float)          # burn-in -> fixed entry offset 1
+    comp = comparators(bars, labeled, pred_off, k=PRIMARY_K, cost_mult=cost_mult, seed=seed)
+    p_trades = reward_only_trades(bars, labeled, pred_off, k=PRIMARY_K, cost_mult=cost_mult)
+    p_tr_stress = reward_only_trades(bars, labeled, pred_off, k=PRIMARY_K,
+                                     cost_mult=cost_mult * config.COST_STRESS_MULT)
+    wfrac, n_folds = fold_sign_consistency(bars, p_trades)
+    dsr = deflated_strategy_sharpe(p_trades)
+    dsr["ev_stressed_bps"] = (round(float(p_tr_stress["ret_net"].mean()) * 1e4, 2)
+                              if len(p_tr_stress) else np.nan)
+    config.TRIALS += 2                        # ridge + hgb, both counted (spec §7e)
+    v = _verdict(comp, dsr, wfrac, n_folds, lam, config.TRIALS)
+    stress = dsr.get("ev_stressed_bps", np.nan)
+    if not (stress == stress and stress > 0):          # cost-stress gate (spec §5 gate 2)
+        v["supported"] = False
+    v["model_fails"] = int(sum(len(f.get("model_errors", [])) for f in folds))
+    return {"study": study, "lam": lam, "label_diag": _label_diag(labeled),
+            "model_metrics": _model_metrics(y, pred, folds), "comparators": comp,
+            "trades": p_trades, "verdict": v}

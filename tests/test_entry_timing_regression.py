@@ -392,3 +392,31 @@ def test_comparators_four_rows():
     assert p["n"] == o["n"] and p["ev_net_bps"] == o["ev_net_bps"]
     assert p["reach_2R"] == o["reach_2R"]
     assert p["n"] > 0 and o["n"] > 0
+
+
+# ------------------------------------------------- Task 8: run() + verdict + TRIALS
+def test_run_sections_and_trials(monkeypatch):
+    """run() returns every section, advances the shared config.TRIALS counter, and derives a
+    boolean `supported` from the gates (never hardcoded). Null-framed: on a random-walk fixture the
+    expected verdict is supported=False, but the CONTRACT (keys/trials/bool) must hold either way."""
+    bars = _rich_bars(n_days=25, per_day=240, seed=9)
+    monkeypatch.setattr(R.config, "MIN_TRAIN_DAYS", 3)
+    before = R.config.TRIALS
+    out = R.run("gbt", lam=0.5, bars=bars,
+                fold_kw=dict(n_folds=3, min_train_days=3, purge=0, embargo=0))
+    assert set(out) >= {"label_diag", "model_metrics", "comparators", "verdict", "trades"}
+    assert R.config.TRIALS > before                    # label arm + both models counted
+    assert "supported" in out["verdict"]
+    assert isinstance(out["verdict"]["supported"], bool)
+
+
+def test_run_insufficient_events_is_a_clean_null(monkeypatch):
+    """A tiny fixture that yields <20 labeled events must short-circuit to supported=False with a
+    reason, still counting the label arm as a trial, and expose all top-level keys."""
+    bars = _rich_bars(n_days=3, per_day=240, seed=10)
+    before = R.config.TRIALS
+    out = R.run("h10", lam=0.5, bars=bars)
+    assert out["verdict"]["supported"] is False
+    assert out["verdict"].get("reason") == "insufficient events (<20)"
+    assert set(out) >= {"label_diag", "model_metrics", "comparators", "verdict", "trades"}
+    assert R.config.TRIALS == before + 1               # only the label arm counted on the short path

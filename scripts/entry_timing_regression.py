@@ -254,3 +254,80 @@ def build_matrix(bars, feats, events):
     X["setup_i"] = pos
     y = pd.Series(ys, name="best_offset")
     return X, y, np.asarray(pos, dtype=int)
+
+
+# ----------------------------------------------------- purged walk-forward model
+
+def _event_folds(ev_day, n_folds, min_train_days, purge=0, embargo=0):
+    """Expanding walk-forward split on EVENT trading-days, disjoint by construction. This is a
+    purpose-built splitter (not evaluation.purged_walk_forward) because that helper enforces a
+    >=1000-train / >=200-test BAR floor that never fires on sparse per-event rows. `purge` drops
+    train days before the boundary and `embargo` skips test days after it, both counted in DAYS
+    here (the natural atomic unit for events)."""
+    days = np.unique(np.asarray(ev_day))
+    n = len(days)
+    usable = n - min_train_days
+    if usable < 1:
+        return []
+    fold_len = max(1, usable // n_folds)
+    for f in range(n_folds):
+        tr_end = min(min_train_days + f * fold_len, n - 1)
+        te_end = min(min_train_days + (f + 1) * fold_len, n)
+        if f == n_folds - 1:
+            te_end = n
+        tr_stop = max(0, tr_end - purge)
+        te_start = min(n, tr_end + embargo)
+        if te_end <= te_start:
+            continue
+        train_days = days[:tr_stop]
+        test_days = days[te_start:te_end]
+        if len(test_days) == 0:
+            continue
+        tr_mask = np.isin(ev_day, train_days) if len(train_days) else np.zeros(len(ev_day), bool)
+        te_mask = np.isin(ev_day, test_days)
+        yield {"fold": f, "train_pos": np.where(tr_mask)[0], "test_pos": np.where(te_mask)[0],
+               "train_days": list(train_days), "test_days": list(test_days),
+               "n_test": int(te_mask.sum())}
+
+
+def _make_models(seed):
+    return {
+        "ridge": make_pipeline(SimpleImputer(strategy="median"), StandardScaler(),
+                               Ridge(alpha=1.0)),
+        "hgb": HistGradientBoostingRegressor(random_state=seed, max_depth=4, learning_rate=0.05,
+                                             max_iter=150, min_samples_leaf=50,
+                                             l2_regularization=1.0),
+    }
+
+
+def walk_forward_models(ev_day, X, y, *, seed=0, n_folds=None, min_train_days=None,
+                        purge=None, embargo=None):
+    """Return (pred_offset Series aligned to events, list of fold dicts). Ridge + HistGradientBoosting
+    are each fit only on train events and averaged into one out-of-sample offset stream. Events in
+    no test window (the burn-in) stay NaN. Both models are counted as trials by run()."""
+    n_folds = config.N_FOLDS if n_folds is None else n_folds
+    min_train_days = config.MIN_TRAIN_DAYS if min_train_days is None else min_train_days
+    purge = 0 if purge is None else purge
+    embargo = 0 if embargo is None else embargo
+    feats = X.drop(columns=["setup_i"])
+    pred = pd.Series(np.nan, index=feats.index, dtype=float)
+    done = []
+    for f in _event_folds(np.asarray(ev_day), n_folds, min_train_days, purge, embargo):
+        tr, te = f["train_pos"], f["test_pos"]
+        if len(tr) < 5 or len(te) < 1:
+            continue
+        Xtr, ytr, Xte = feats.iloc[tr], y.iloc[tr], feats.iloc[te]
+        preds = []
+        for mdl in _make_models(seed).values():
+            try:
+                mdl.fit(Xtr, ytr)
+                preds.append(pd.Series(mdl.predict(Xte), index=Xte.index, dtype=float))
+            except ValueError:
+                continue
+        if not preds:
+            continue
+        comb = sum(preds) / len(preds)
+        pred.loc[comb.index] = comb.to_numpy()
+        done.append({"fold": f["fold"], "train_days": f["train_days"],
+                     "test_days": f["test_days"], "n_test": int(len(te))})
+    return pred, done

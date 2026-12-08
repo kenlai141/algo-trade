@@ -205,3 +205,32 @@ def test_matrix_no_lookahead():
     b2.loc[b2.index[last_setup + 1]:, ["high", "low", "close"]] = 1e6
     X2, y2, p2 = R.build_matrix(b2, _causal_feats(b2), ev)
     pd.testing.assert_frame_equal(X1, X2)   # features at rows <= setup unaffected by future bars
+
+
+# ------------------------------------------- Task 5: purged walk-forward models
+def test_walk_forward_disjoint_and_preds():
+    bars = _rich_bars(n_days=10)
+    ev = _labeled_events(bars, "ema250")
+    if len(ev) < 8:
+        ev = _labeled_events(bars, "gbt")
+    if len(ev) < 8:
+        return
+    X, y, pos = R.build_matrix(bars, _causal_feats(bars), ev)
+    ev_day = bars["trading_day"].to_numpy()[pos]
+    preds, folds = R.walk_forward_models(ev_day, X, y, n_folds=2, min_train_days=2,
+                                         purge=0, embargo=0, seed=0)
+    assert len(preds) == len(ev)
+    assert preds.notna().any()
+    assert len(folds) >= 1
+    for fd in folds:
+        assert not (set(fd["train_days"]) & set(fd["test_days"]))   # day-disjoint
+
+
+def test_event_folds_no_test_in_train():
+    ev_day = np.repeat(np.arange(12), 5)      # 12 'days', 5 events each
+    folds = list(R._event_folds(ev_day, n_folds=3, min_train_days=3, purge=0, embargo=0))
+    assert folds
+    for f in folds:
+        tr_days = set(ev_day[f["train_pos"]])
+        te_days = set(ev_day[f["test_pos"]])
+        assert not (tr_days & te_days)

@@ -85,3 +85,82 @@ def summarize(trades) -> dict:
             "avg_win_bps": bps(wins), "avg_loss_bps": bps(losses),
             "profit_factor": pf, "max_drawdown": float(dd),
             "total_usd_1lot": float(t["pnl_usd_1lot"].sum())}
+
+
+_SIDE_OF = {"flat": 0, "long": 1, "short": -1}
+
+
+class ReplaySession:
+    """One discretionary replay over a bar frame. All fills are close[cursor]."""
+
+    def __init__(self, bars, start, *, cost_per_side=None, session_id=None, tf="5m"):
+        self.bars = resolve_timeframe(bars, tf)
+        if len(self.bars) == 0:
+            raise ValueError("empty bar frame")
+        self.tf = tf
+        self.cost_per_side = (float(config.MANUAL_COST_DEFAULT)
+                              if cost_per_side is None else float(cost_per_side))
+        self.session_id = session_id or pd.Timestamp.now().strftime("ms%Y%m%d%H%M%S%f")
+        self.cursor = resolve_start(self.bars, start)
+        self.start_i = self.cursor
+        self.start_ts = self.bars.index[self.cursor]
+        self.position = "flat"
+        self.open = None            # {side, entry_i, entry_px, entry_ts}
+        self.trades = []            # closed round trips this session (list[dict])
+        self._undo = []             # snapshots, newest last
+        self.ended = False
+
+    # ------------------------------------------------------------- reveal
+    def step(self, n: int = 1) -> bool:
+        if self.ended:
+            return False
+        self.cursor = min(self.cursor + n, len(self.bars) - 1)
+        return self.cursor < len(self.bars) - 1
+
+    @property
+    def visible(self) -> pd.DataFrame:
+        return self.bars.iloc[self.start_i:self.cursor + 1]
+
+    @property
+    def close(self) -> float:
+        return float(self.bars["close"].iloc[self.cursor])
+
+    # ------------------------------------------------------------- act
+    def decide(self, action: str) -> bool:
+        if self.ended or action not in _SIDE_OF:
+            return False
+        side = _SIDE_OF[action]
+        if side == _SIDE_OF[self.position]:
+            return False                               # no-op: same state
+        self._undo.append(self._snapshot())
+        if self.open is not None:                      # close whatever is open first
+            reason = "flip" if side != 0 else "manual"
+            self.trades.append(_make_trade(self.session_id, self.cost_per_side,
+                                 self.open["side"], self.open["entry_i"], self.cursor,
+                                 self.bars, reason))
+            self.open = None
+            self.position = "flat"
+        if side != 0:                                  # then open the requested side
+            self.open = {"side": side, "entry_i": self.cursor, "entry_px": self.close,
+                         "entry_ts": self.bars.index[self.cursor]}
+            self.position = "long" if side > 0 else "short"
+        return True
+
+    def floating(self) -> float:
+        if self.open is None:
+            return 0.0
+        return self.open["side"] * float(np.log(self.close / self.open["entry_px"]))
+
+    def stats(self) -> dict:
+        return summarize(self.trades)
+
+    # --------------------------------------------------------- undo (Task 6)
+    def _snapshot(self) -> dict:
+        return {"position": self.position,
+                "open": dict(self.open) if self.open else None,
+                "n_trades": len(self.trades)}
+
+    def _restore(self, snap: dict) -> None:
+        self.position = snap["position"]
+        self.open = dict(snap["open"]) if snap["open"] else None
+        del self.trades[snap["n_trades"]:]

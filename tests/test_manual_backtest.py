@@ -103,3 +103,91 @@ class TestSummarize:
         s = mb.summarize([self._t(0.05), self._t(-0.02), self._t(-0.02), self._t(0.01)])
         # cum: .05 .03 .01 .02 ; peak .05 ; trough .01 ; dd = expm1(-0.04)
         assert s["max_drawdown"] == pytest.approx(float(np.expm1(-0.04)), rel=1e-6)
+
+
+def _flat_bars(closes):
+    idx = pd.date_range("2025-03-03", periods=len(closes), freq="5min")
+    c = np.asarray(closes, float)
+    return pd.DataFrame({"open": c, "high": c, "low": c, "close": c,
+                         "volume": np.zeros(len(c))}, index=idx)
+
+
+@pytest.fixture
+def session():
+    # closes 100,101,102,103,104 -> fills are trivial to check by hand
+    return mb.ReplaySession(_flat_bars([100, 101, 102, 103, 104]), "2025-03-03",
+                            cost_per_side=0.0)
+
+
+class TestSession:
+    def test_starts_flat_at_cursor(self, session):
+        assert session.cursor == 0 and session.position == "flat"
+        assert session.open is None and session.trades == []
+        assert len(session.visible) == 1
+
+    def test_step_reveals_one_bar(self, session):
+        session.step()
+        assert session.cursor == 1 and len(session.visible) == 2
+
+    def test_only_revealed_bars_are_visible(self):
+        # the no-lookahead invariant: a future bar's price is never in the visible slice
+        s = mb.ReplaySession(_flat_bars([100, 101, 102, 103]), "2025-03-03", cost_per_side=0.0)
+        assert list(s.visible["close"]) == [100.0]        # 103 is not shown yet
+        s.step()
+        assert s.cursor == 1 and list(s.visible["close"]) == [100.0, 101.0]
+        assert 103.0 not in list(s.visible["close"])
+        assert s.ended is False                           # auto-stop arrives in Task 7
+
+    def test_open_long_fills_at_current_close(self, session):
+        session.decide("long")
+        assert session.position == "long"
+        assert session.open["side"] == 1 and session.open["entry_px"] == 100.0
+        assert session.open["entry_i"] == 0
+        assert session.trades == []                 # nothing closed yet
+
+    def test_long_then_flat_closes_one_trade(self, session):
+        session.decide("long")
+        session.step()                              # now at close 101
+        session.decide("flat")
+        assert len(session.trades) == 1
+        t = session.trades[0]
+        assert t["side"] == 1 and t["entry_px"] == 100.0 and t["exit_px"] == 101.0
+        assert t["ret_gross"] == pytest.approx(np.log(101.0 / 100.0))
+        assert t["exit_reason"] == "manual"
+        assert session.position == "flat" and session.open is None
+
+    def test_flip_short_to_long_books_one_and_opens_other(self, session):
+        session.decide("short")                     # open short @100
+        session.step()                              # @101
+        session.decide("long")                      # flip: close short @101, open long @101
+        assert len(session.trades) == 1
+        assert session.trades[0]["side"] == -1 and session.trades[0]["exit_px"] == 101.0
+        assert session.trades[0]["exit_reason"] == "flip"
+        assert session.position == "long" and session.open["entry_px"] == 101.0
+        assert session.open["entry_i"] == 1
+
+    def test_noop_states_change_nothing(self, session):
+        assert session.decide("flat") is False      # flat->flat
+        session.decide("long")
+        assert session.decide("long") is False      # long->long no-op
+        assert session.trades == []
+        assert session.open["entry_i"] == 0         # unchanged, not re-opened
+
+    def test_same_bar_roundtrip_is_a_zero_bar_trade(self, session):
+        session.decide("long")
+        session.decide("flat")                      # close on the same bar
+        assert session.trades[0]["bars_held"] == 0
+        assert session.trades[0]["ret_gross"] == pytest.approx(0.0)
+
+    def test_cost_makes_a_flat_roundtrip_lose(self):
+        s = mb.ReplaySession(_flat_bars([100, 100]), "2025-03-03", cost_per_side=0.19)
+        s.decide("long")
+        s.decide("flat")
+        assert s.trades[0]["ret_net"] < 0
+        assert s.trades[0]["cost"] == pytest.approx(0.19 / 100 + 0.19 / 100)
+
+    def test_floating_pnl_of_open_trade(self, session):
+        session.decide("long")                      # @100
+        session.step()                              # @101
+        assert session.floating() == pytest.approx(np.log(101.0 / 100.0))
+        assert session.stats()["n_trades"] == 0     # still open -> not in stats

@@ -99,6 +99,12 @@ class TestSummarize:
         assert s["win_rate"] == pytest.approx(0.0)
         assert s["profit_factor"] == pytest.approx(0.0)
 
+    def test_profit_factor_zero_sum_losses_is_nan_not_crash(self):
+        # a zero-cost same-bar round trip records ret_net == 0.0; it lands in the
+        # losses bucket (net <= 0) yet sums to 0.0, which must not divide by zero.
+        s = mb.summarize([self._t(0.01), self._t(0.0), self._t(0.0)])
+        assert s["profit_factor"] != s["profit_factor"]   # NaN: no real losing trades
+
     def test_max_drawdown_on_trade_equity(self):
         s = mb.summarize([self._t(0.05), self._t(-0.02), self._t(-0.02), self._t(0.01)])
         # cum: .05 .03 .01 .02 ; peak .05 ; trough .01 ; dd = expm1(-0.04)

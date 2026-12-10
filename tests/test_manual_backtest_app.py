@@ -58,6 +58,19 @@ class TestStartAndReplay:
         assert ctx["session"] is None
         assert "can't start" in ctx["status"].text
 
+    def test_restarting_with_an_open_position_records_it(self, ctx, app):
+        from alpharesearch import manual_backtest as mb
+        ctx["start_in"].value = "2025-03-03 00:00"
+        app._start(ctx)
+        first_id = ctx["session"].session_id
+        app._call(ctx, lambda s: s.decide("long"))      # leave a position open
+        ctx["start_in"].value = "2025-03-04 00:00"
+        app._start(ctx)                                  # start a fresh session
+        assert ctx["session"].session_id != first_id
+        saved = mb.load_trades(ctx["trades_path"])
+        closed = saved[saved["session_id"] == first_id]
+        assert len(closed) == 1 and closed["exit_reason"].iloc[0] == "session_end"
+
     def test_step_reveals_the_next_bar(self, ctx, app):
         ctx["start_in"].value = "2025-03-03 00:00"
         app._start(ctx)

@@ -112,6 +112,10 @@ def _note(ctx, text):
 
 
 def _start(ctx):
+    old = ctx["session"]
+    if old is not None and not old.ended:
+        old.stop("session_end")            # don't silently drop an open position on restart
+        _persist(ctx)
     try:
         cost = float(ctx["cost_in"].value or config.MANUAL_COST_DEFAULT)
     except ValueError:

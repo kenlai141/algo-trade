@@ -76,8 +76,8 @@ def summarize(trades) -> dict:
     wins, losses = net[net > 0], net[net <= 0]
     dd, _, _ = max_drawdown(pd.Series(np.cumsum(net))) if len(net) >= 2 else (0.0, None, None)
     bps = lambda a: float(np.mean(a) * 1e4) if a.size else float("nan")
-    if losses.size == 0:
-        pf = float("nan")
+    if losses.size == 0 or float(losses.sum()) == 0.0:
+        pf = float("nan")        # no real losing trades (spec §6): avoid 0/0 and x/0
     else:
         pf = float(wins.sum()) / abs(float(losses.sum()))
     return {"n_trades": int(len(net)), "win_rate": float((net > 0).mean()),

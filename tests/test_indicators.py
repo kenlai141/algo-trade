@@ -82,3 +82,49 @@ class TestParams:
             IND.parse_params(IND.get("ema"), {"period": "abc"})
         with pytest.raises(ValueError):
             IND.parse_params(IND.get("ema"), {"period": np.nan})
+
+
+class TestRenderFrame:
+    def test_x_is_the_bar_centres_the_candles_sit_on(self):
+        b = zigzag_bars(200)
+        out = IND.render_frame(b, IND.get("ema"), {"period": 20}, warm_i=50, cursor=199)
+        assert list(out["x"]) == [i + 0.5 for i in range(50, 200)]
+
+    def test_every_series_is_exactly_as_long_as_x(self):
+        b = zigzag_bars(200)
+        out = IND.render_frame(b, IND.get("rsi"), {"period": 14}, warm_i=37, cursor=180)
+        assert len(out["x"]) == len(out["rsi"]) == 180 - 37 + 1
+
+    def test_nothing_past_the_cursor_is_returned(self):
+        b = zigzag_bars(200)
+        out = IND.render_frame(b, IND.get("ema"), {"period": 20}, warm_i=0, cursor=100)
+        assert len(out["x"]) == 101 and max(out["x"]) == 100.5
+
+    def test_a_future_bar_cannot_reach_the_line(self):
+        """The no-lookahead pin: identical output when the unrevealed tail is rewritten."""
+        b = zigzag_bars(200)
+        before = IND.render_frame(b, IND.get("rsi"), {"period": 14}, warm_i=0, cursor=120)
+        spiked = b.copy()
+        spiked.loc[spiked.index[150]:, "close"] = 1e6
+        after = IND.render_frame(spiked, IND.get("rsi"), {"period": 14}, warm_i=0, cursor=120)
+        np.testing.assert_array_equal(after["rsi"], before["rsi"])   # NaNs compare equal
+
+    def test_the_line_is_warm_at_its_left_edge(self):
+        """Why the compute reaches back past the drawn window: an EMA restarted at the edge
+        is measurably wrong there (99.81 from full history vs 100.5 restarted)."""
+        b = zigzag_bars(100)
+        drawn = IND.render_frame(b, IND.get("ema"), {"period": 200}, warm_i=50, cursor=99)
+        assert drawn["ema"][0] == pytest.approx(IND.ema(b["close"], 200).iloc[50])
+        assert drawn["ema"][0] != pytest.approx(
+            IND.ema(b["close"].iloc[50:], 200).iloc[0])
+
+    def test_leading_nans_survive_instead_of_becoming_zero(self):
+        b = zigzag_bars(100)
+        out = IND.render_frame(b, IND.get("rsi"), {"period": 14}, warm_i=0, cursor=99)
+        assert np.isnan(out["rsi"][:14]).all()
+        assert np.isfinite(out["rsi"][14:]).all()
+
+    def test_a_cursor_before_the_warm_up_edge_is_empty_not_negative(self):
+        b = zigzag_bars(50)
+        out = IND.render_frame(b, IND.get("ema"), {"period": 20}, warm_i=40, cursor=40)
+        assert len(out["x"]) == 1 and len(out["ema"]) == 1

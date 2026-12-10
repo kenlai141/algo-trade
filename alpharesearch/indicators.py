@@ -101,6 +101,27 @@ def parse_params(ind: Indicator, raw: dict) -> dict:
     return out
 
 
+def render_frame(bars: pd.DataFrame, ind: Indicator, params: dict,
+                 warm_i: int, cursor: int) -> dict:
+    """Compute over `bars[:cursor+1]`, return the drawn slice at bar-centre positions.
+
+    The split is the whole point. Computing only what is drawn would restart an EMA at the
+    left edge of the window and print a visibly wrong line exactly where the user pans to
+    read a level; computing only up to the cursor is what keeps a replay indicator from
+    seeing a bar that has not been revealed yet. `x` is `+ 0.5` because that is the candle
+    centre on the bar-position axis (see `charting.candle_data`).
+
+    NaNs are kept rather than dropped or zero-filled: Bokeh breaks the line at a NaN, which
+    is the truthful picture of an indicator that has not warmed up.
+    """
+    series = ind.compute(bars.iloc[:cursor + 1], **params)
+    x = np.arange(warm_i, cursor + 1) + 0.5
+    out = {"x": x}
+    for name, s in series.items():
+        out[name] = np.asarray(s.to_numpy()[warm_i:cursor + 1], dtype=float)
+    return out
+
+
 register(Indicator(
     id="ema", label="EMA", kind="overlay",
     params=(Param("period", "period", 200, 2, 5000),),

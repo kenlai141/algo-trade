@@ -95,8 +95,10 @@ first bar.
 ## 5. The trade model and fills (the no-lookahead invariant)
 
 A session holds an ordered `bars` frame and an integer `cursor` — the index of the newest
-**revealed** bar. The chart, the fill prices, and the statistics may all read bars
-`0 .. cursor` and **nothing beyond**. This is the one invariant the whole tool rests on.
+**revealed** bar. The chart, the fill prices, and the statistics may all read bars from the
+session's chosen **start** up to the `cursor` and **nothing beyond** — bars before the start
+are hidden too, so the replay never leaks even the pre-start past. This is the one invariant
+the whole tool rests on.
 
 **Reveal.** `step()` advances `cursor` by one (clamped to the last bar). When `cursor`
 reaches the final bar the session auto-ends with reason `end_of_data`. Stepping is pure
@@ -149,8 +151,8 @@ Computed over the **closed** trades of the session, in the same space as
   - `win_rate = mean(ret_net > 0)`  ← the headline number the user asked for
   - `net_bps = sum(ret_net) * 1e4`
   - `avg_trade_net_bps`, `avg_win_bps`, `avg_loss_bps` (wins/losses split on `ret_net`)
-  - `profit_factor = sum(win ret_net) / abs(sum(loss ret_net))`  (`nan` if no losses, `inf`→
-    shown as "—" if no wins)
+  - `profit_factor = sum(win ret_net) / abs(sum(loss ret_net))`  (`nan` when there are no
+    losing trades — undefined; `0.0` when there are no winners, straight from the numerator)
   - `max_drawdown` of the cumulative-`ret_net` trade equity, via `evaluation.max_drawdown`
   - `total_usd_1lot = sum(pnl_usd_1lot)`
 

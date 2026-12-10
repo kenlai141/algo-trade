@@ -26,7 +26,8 @@ def ctx(tmp_path, app):
     bars = synth_week_bars("2025-03-03", n_days=5, n_bars=48, start_hour=0)
     doc = Document()
     out = app.init(doc, bars=bars, trades_path=tmp_path / "trades.csv",
-                   session_path=tmp_path / "session.json")
+                   session_path=tmp_path / "session.json",
+                   indicators_path=tmp_path / "indicators.json")
     out["doc"] = doc
     return out
 
@@ -96,7 +97,8 @@ class TestStartAndReplay:
         # so the chart never opens zoomed out over all of it
         bars = synth_week_bars("2025-03-03", n_days=5, n_bars=288, start_hour=0)
         ctx = app.init(Document(), bars=bars, trades_path=tmp_path / "trades.csv",
-                       session_path=tmp_path / "session.json")
+                       session_path=tmp_path / "session.json",
+                       indicators_path=tmp_path / "indicators.json")
         ctx["start_in"].value = "2025-03-04 12:00"
         app._start(ctx)
         s = ctx["session"]
@@ -204,3 +206,104 @@ class TestBarIndexAxis:
         assert [int(v) for v in ctx["marker_src"].data["x"]] == want
         assert [int(v) for v in ctx["seg_src"].data["x0"]] == [want[0]]
         assert [int(v) for v in ctx["seg_src"].data["x1"]] == [want[1]]
+
+
+class TestIndicatorsOnChart:
+    """EMA overlays and RSI panes. The chart is in bar units, so the one thing that has to be
+    right is that an indicator line lands on the candle centres."""
+
+    @staticmethod
+    def _live(ctx, app, start="2025-03-04 01:00", steps=20):
+        ctx["start_in"].value = start
+        app._start(ctx)
+        app._call(ctx, lambda s: s.step(steps))
+        return ctx["session"]
+
+    @staticmethod
+    def _lines(ctx, app, fig=None):
+        fig = ctx["fig"] if fig is None else fig
+        return [r for r in fig.renderers if getattr(r, "name", "") == "indicator"]
+
+    def test_adding_an_ema_draws_one_line_on_the_price_chart(self, ctx, app):
+        s = self._live(ctx, app)
+        ctx["ind_sel"].value = "EMA"
+        app._sync_ind_param_inputs(ctx)
+        ctx["ind_inputs"]["period"].value = "20"
+        app._add_indicator(ctx)
+        lines = self._lines(ctx, app)
+        assert len(lines) == 1
+        want = [i + 0.5 for i in range(s.warm_i, s.cursor + 1)]
+        assert list(lines[0].data_source.data["x"]) == want
+        assert len(lines[0].data_source.data["ema"]) == len(want)
+
+    def test_the_overlay_line_tracks_the_cursor_as_bars_are_revealed(self, ctx, app):
+        s = self._live(ctx, app)
+        ctx["ind_sel"].value = "EMA"
+        app._sync_ind_param_inputs(ctx)
+        ctx["ind_inputs"]["period"].value = "20"
+        app._add_indicator(ctx)
+        n = len(self._lines(ctx, app)[0].data_source.data["x"])
+        app._call(ctx, lambda s: s.step())
+        assert len(self._lines(ctx, app)[0].data_source.data["x"]) == n + 1
+
+    def test_two_emas_get_two_lines_and_two_colours(self, ctx, app):
+        self._live(ctx, app)
+        ctx["ind_sel"].value = "EMA"
+        app._sync_ind_param_inputs(ctx)
+        for period in ("20", "200"):
+            ctx["ind_inputs"]["period"].value = period
+            app._add_indicator(ctx)
+        lines = self._lines(ctx, app)
+        assert len(lines) == 2
+        assert len({l.glyph.line_color for l in lines}) == 2
+        assert [i["params"]["period"] for i in ctx["indicators"]] == [20, 200]
+
+    def test_a_step_updates_the_line_without_rebuilding_the_figure(self, ctx, app):
+        self._live(ctx, app)
+        ctx["ind_sel"].value = "EMA"
+        app._sync_ind_param_inputs(ctx)
+        ctx["ind_inputs"]["period"].value = "20"
+        app._add_indicator(ctx)
+        renderer = self._lines(ctx, app)[0]
+        fig_before = ctx["fig"]
+        app._call(ctx, lambda s: s.step())
+        assert ctx["fig"] is fig_before
+        assert self._lines(ctx, app)[0] is renderer      # same object, new data
+
+    def test_a_bad_period_is_refused_with_a_message(self, ctx, app):
+        self._live(ctx, app)
+        ctx["ind_sel"].value = "EMA"
+        app._sync_ind_param_inputs(ctx)
+        ctx["ind_inputs"]["period"].value = "0"
+        app._add_indicator(ctx)
+        assert ctx["indicators"] == [] and self._lines(ctx, app) == []
+        assert "period" in ctx["status"].text
+
+    def test_the_line_never_extends_past_the_cursor(self, ctx, app):
+        s = self._live(ctx, app)
+        ctx["ind_sel"].value = "EMA"
+        app._sync_ind_param_inputs(ctx)
+        ctx["ind_inputs"]["period"].value = "20"
+        app._add_indicator(ctx)
+        assert max(self._lines(ctx, app)[0].data_source.data["x"]) == s.cursor + 0.5
+
+    def test_the_controls_work_before_a_session_starts_and_draw_nothing(self, ctx, app):
+        """Spec §10: setting up an indicator before the replay starts is allowed; inventing
+        bars for it is not."""
+        ctx["ind_sel"].value = "EMA"
+        app._sync_ind_param_inputs(ctx)
+        ctx["ind_inputs"]["period"].value = "20"
+        app._add_indicator(ctx)
+        assert ctx["session"] is None and [i["id"] for i in ctx["indicators"]] == ["ema"]
+        drawn = self._lines(ctx, app)[0].data_source.data
+        assert len(drawn["x"]) == 0 and len(drawn["ema"]) == 0
+
+    def test_a_pane_indicator_gets_its_own_figure_under_the_chart(self, ctx, app):
+        self._live(ctx, app)
+        ctx["ind_sel"].value = "RSI"
+        app._sync_ind_param_inputs(ctx)
+        app._add_indicator(ctx)
+        panes = list(ctx["pane_box"].children)
+        assert len(panes) == 1
+        assert panes[0].x_range is ctx["fig"].x_range      # one pan moves both, no callback
+        assert self._lines(ctx, app) == []                 # and it is not on the price chart

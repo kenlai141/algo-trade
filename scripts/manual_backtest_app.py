@@ -23,7 +23,7 @@ from bokeh.models import (Button, ColumnDataSource, DataRange1d, Div, HoverTool,
                           FixedTicker, Select, Span, TextInput)
 from bokeh.plotting import figure
 
-from alpharesearch import config
+from alpharesearch import config, indicators as ind
 from alpharesearch.charting import bar_ticks, candle_data, min_label_gap, UP, DOWN
 from alpharesearch.data import load_bars
 from alpharesearch.manual_backtest import (MalformedTradesError, ReplaySession,
@@ -33,9 +33,10 @@ from alpharesearch.manual_backtest import (MalformedTradesError, ReplaySession,
 TRADE_COLOR = "#e8b339"
 EXIT_COLOR = "#555555"
 X_PAD, Y_PAD = 0.02, 0.06
+PRICE_H, PANE_H, PRICE_MIN_H = 560, 150, 280
 
 
-def build_app(bars, trades_path, session_path):
+def build_app(bars, trades_path, session_path, indicators_path):
     """Create the document contents. Returns (layout, ctx); the tests poke ctx.
 
     The axis is in bar units, so it cannot print a clock time of its own: `FixedTicker`
@@ -43,7 +44,7 @@ def build_app(bars, trades_path, session_path):
     """
     fig = figure(x_range=DataRange1d(range_padding=X_PAD),
                  y_range=DataRange1d(range_padding=Y_PAD),
-                 width=1180, height=560, output_backend="webgl")
+                 width=1180, height=PRICE_H, output_backend="webgl")
     fig.xaxis[0].ticker = FixedTicker(ticks=[])
     fig.xaxis[0].major_label_overrides = {}
     bar_src = ColumnDataSource(data=candle_data(bars.iloc[:0], pos=np.arange(0)))
@@ -85,10 +86,22 @@ def build_app(bars, trades_path, session_path):
     title = Div(text="<h3 style='margin:0'>Manual backtest replay</h3>", sizing_mode="stretch_width")
     bar_div, pos_div, stats_div, status = (Div(text="", sizing_mode="stretch_width") for _ in range(4))
 
+    # Indicators: the settings list is the truth, renderers are derived from it.
+    ind_sel = Select(title="Indicator", value=ind.listing()[0].label,
+                     options=[i.label for i in ind.listing()], width=140)
+    ind_add = Button(label="Add", button_type="primary")
+    ind_param_box = column(sizing_mode="stretch_width")   # param inputs for the Add row
+    ind_list_box = column(sizing_mode="stretch_width")    # one row per active indicator
+    ind_pane_box = column(sizing_mode="stretch_width")    # pane figures, stacked downward
+
     ctx = {"bars": bars, "session": None, "trades_path": str(trades_path),
            "session_path": str(session_path), "fig": fig, "cursor": cursor,
            "bar_src": bar_src, "marker_src": marker_src, "seg_src": seg_src,
            "eq_src": eq_src, "start_in": start_in, "tf_sel": tf_sel, "cost_in": cost_in,
+           "ind_sel": ind_sel, "ind_add": ind_add, "ind_inputs": {},
+           "ind_param_box": ind_param_box, "ind_list_box": ind_list_box,
+           "pane_box": ind_pane_box, "indicators": [],
+           "indicators_path": str(indicators_path),
            "buttons": {"load": load_btn, "step": step_btn, "long": long_btn,
                        "short": short_btn, "flat": flat_btn, "undo": undo_btn,
                        "stop": stop_btn},
@@ -100,6 +113,9 @@ def build_app(bars, trades_path, session_path):
         ctx["buttons"][name].on_click(lambda ev, a=name: _call(ctx, lambda s: s.decide(a)))
     undo_btn.on_click(lambda ev: _call(ctx, lambda s: s.undo()))
     stop_btn.on_click(lambda ev: _call(ctx, lambda s: s.stop("session_end")))
+    ind_sel.on_change("value", lambda attr, old, new: _sync_ind_param_inputs(ctx))
+    ind_add.on_click(lambda ev: _add_indicator(ctx))
+    _sync_ind_param_inputs(ctx)
     # Zooming or panning by hand changes which bars are on screen, and with them the labels.
     fig.x_range.on_change("start", lambda attr, old, new: _label_axis(ctx))
     fig.x_range.on_change("end", lambda attr, old, new: _label_axis(ctx))
@@ -107,7 +123,8 @@ def build_app(bars, trades_path, session_path):
     layout = column(title,
                     row(start_in, tf_sel, cost_in, load_btn),
                     row(step_btn, long_btn, short_btn, flat_btn, undo_btn, stop_btn),
-                    fig, row(bar_div, pos_div, stats_div), status, eq,
+                    row(ind_sel, ind_param_box, ind_add), ind_list_box,
+                    fig, ind_pane_box, row(bar_div, pos_div, stats_div), status, eq,
                     sizing_mode="stretch_width")
     _set_enabled(ctx)
     _render(ctx)
@@ -188,6 +205,116 @@ def _label_axis(ctx):
     ax.major_label_overrides = labels
 
 
+def _ind_by_label(label):
+    return next(i for i in ind.listing() if i.label == label)
+
+
+def _sync_ind_param_inputs(ctx):
+    """Rebuild the Add-row inputs from the selected indicator's own params.
+
+    This is the seam that lets a three-parameter indicator appear later without the app
+    knowing it exists: the row is generated from the registry, not written out.
+    """
+    spec = _ind_by_label(ctx["ind_sel"].value)
+    ctx["ind_inputs"] = {p.name: TextInput(title=p.label, value=f"{p.default:g}", width=90)
+                         for p in spec.params}
+    ctx["ind_param_box"].children = list(ctx["ind_inputs"].values())
+
+
+def _raw_params(ctx):
+    return {name: box.value for name, box in ctx["ind_inputs"].items()}
+
+
+def _draw_indicators(ctx):
+    """Push current values into the existing sources. Never creates or destroys anything."""
+    s = ctx["session"]
+    for item in ctx["indicators"]:
+        if s is None:
+            item["src"].data = {"x": np.arange(0), **{n: [] for n in item["names"]}}
+            continue
+        item["src"].data = ind.render_frame(
+            s.bars, ind.get(item["id"]), item["params"], s.warm_i, s.cursor)
+
+
+def _add_indicator(ctx):
+    spec = _ind_by_label(ctx["ind_sel"].value)
+    try:
+        params = ind.parse_params(spec, _raw_params(ctx))
+    except ValueError as exc:
+        _note(ctx, f"{spec.label}: {exc}")
+        return
+    ctx["indicators"].append({"id": spec.id, "params": params})
+    _sync_indicators(ctx)
+
+
+def _overlay(ctx, spec, item, slot):
+    """One line per declared series, all on the price chart, colours cycled by list position.
+
+    `slot` is the instance's index in the user's list, so EMA 20 and EMA 200 cannot share a
+    colour; a multi-series indicator (MACD later) steps through the palette per line.
+    """
+    src = ColumnDataSource(data={"x": np.arange(0)})
+    item["names"] = spec.series
+    item["src"] = src
+    for j, name in enumerate(spec.series):
+        ctx["fig"].line(x="x", y=name, source=src, name="indicator",
+                        line_color=ind.PALETTE[(slot + j) % len(ind.PALETTE)],
+                        line_width=1.6)
+    return src
+
+
+def _pane(ctx, spec, item, slot):
+    """A pane-type indicator gets its own figure, stacked under the price chart.
+
+    `x_range` is the price chart's object, not a copy: that is what keeps the panes and the
+    equity curve aligned to the candles through a pan or a zoom without a single callback to
+    keep them in step. Task 6 adds the declared vertical scale and the reference lines.
+    """
+    pane = figure(x_range=ctx["fig"].x_range, y_range=DataRange1d(range_padding=Y_PAD),
+                  width=1180, height=PANE_H, output_backend="webgl")
+    src = ColumnDataSource(data={"x": np.arange(0)})
+    item["names"] = spec.series
+    item["src"] = src
+    item["pane"] = pane
+    for j, name in enumerate(spec.series):
+        pane.line(x="x", y=name, source=src, name="indicator",
+                  line_color=ind.PALETTE[(slot + j) % len(ind.PALETTE)], line_width=1.6)
+    return pane
+
+
+def _persist_indicators(ctx):
+    """Write the settings list - ids and parameters, never values. A failed write is a note,
+    not a stop: what is on screen is still correct and the replay must carry on."""
+    try:
+        ind.save_settings([{"id": i["id"], "params": i["params"]}
+                           for i in ctx["indicators"]], ctx["indicators_path"])
+    except OSError as exc:
+        _note(ctx, f"indicators not saved - {exc}")
+
+
+def _sync_indicators(ctx, persist=True):
+    """Rebuild renderers and panes from the settings list, then redraw.
+
+    Structural changes only: add, remove, load. A `step` goes through `_draw_indicators` and
+    never comes here. Old lines are found by name, so a rebuild cannot stack a second copy of
+    itself, and the cursor Span, candles and trade glyphs are left where they are. Panes are
+    cheaper to replace than to reconcile: the whole box is rebuilt from the list.
+    """
+    fig = ctx["fig"]
+    for renderer in [r for r in fig.renderers if getattr(r, "name", "") == "indicator"]:
+        fig.renderers.remove(renderer)
+    ctx["pane_box"].children = []
+    for slot, item in enumerate(ctx["indicators"]):
+        spec = ind.get(item["id"])
+        if spec.kind == "overlay":
+            _overlay(ctx, spec, item, slot)
+        else:
+            ctx["pane_box"].children.append(_pane(ctx, spec, item, slot))
+    _draw_indicators(ctx)
+    if persist:
+        _persist_indicators(ctx)
+
+
 def _fit(ctx, s):
     """Frame the last `MANUAL_LOOKBACK_BARS` of what is drawn, so the newest bar sits at the
     right edge. The warm-up beyond it stays on screen, reachable by panning left."""
@@ -243,6 +370,7 @@ def _render(ctx):
     ctx["cursor"].location = s.cursor + 0.5
     ctx["cursor"].visible = True
     _markers(ctx, s)
+    _draw_indicators(ctx)
     run, ts, cum = 0.0, [], []
     for t in s.trades:
         run += t["ret_net"]; ts.append(t["exit_ts"]); cum.append(run)
@@ -280,13 +408,15 @@ def _set_enabled(ctx):
         ctx["buttons"][name].disabled = not live
 
 
-def init(doc, bars=None, trades_path=None, session_path=None):
+def init(doc, bars=None, trades_path=None, session_path=None, indicators_path=None):
     """Build the app onto `doc`. Returns ctx. Resumes an unfinished session if present."""
     bars = load_bars() if bars is None else bars
     trades_path = config.MANUAL_TRADES_PATH if trades_path is None else trades_path
     session_path = config.MANUAL_SESSION_PATH if session_path is None else session_path
+    indicators_path = (config.MANUAL_INDICATORS_PATH
+                       if indicators_path is None else indicators_path)
     doc.title = "Manual backtest replay"
-    layout, ctx = build_app(bars, trades_path, session_path)
+    layout, ctx = build_app(bars, trades_path, session_path, indicators_path)
     doc.add_root(layout)
     state = load_session(session_path)
     if state and not state.get("ended") and state.get("session_id"):

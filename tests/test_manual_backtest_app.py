@@ -676,7 +676,7 @@ class TestRestoreAndHonesty:
         for name, cfg in (("plain", []), ("shown", settings)):
             ctx = self._fresh(app, tmp_path, bars, cfg, name=name)
             runs[name] = self._play(app, ctx).drop(columns=["session_id"])
-        assert runs["plain"].shape[0] >= 1                    # the sequence really did trade
+        assert runs["plain"].shape[0] == 2                    # the sequence really did trade
         assert runs["plain"].equals(runs["shown"])
 
     def test_touching_an_indicator_writes_no_trade_data(self, tmp_path, app):

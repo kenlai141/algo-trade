@@ -29,9 +29,9 @@ from alpharesearch.annotation import (append_level, delete_level, enumerate_week
                                       levels_for_week, next_week, update_level,
                                       validate_price)
 from alpharesearch.data import load_bars
+from alpharesearch.charting import candle_data, UP, DOWN
 
 BAR = pd.Timedelta(minutes=5)
-UP, DOWN = "#26a69a", "#ef5350"
 LINE_COLOR = "#e8b339"
 NAN = float("nan")
 POOL_MIN = 12             # pre-made line renderers, so drawing a level feels instant
@@ -43,18 +43,6 @@ X_PAD, Y_PAD = 0.01, 0.05   # margin kept around a week, as a fraction of its ow
 # and a NaN break wrecks a renderer's bounds, so hit testing finds nothing and no level can
 # be grabbed (both facts verified in the browser). Reading the pointer ourselves costs a
 # little code, and in exchange a level is its own clean two-point source.
-
-
-def candle_data(week: pd.DataFrame) -> dict:
-    """OHLC in the column layout the body (quad) and wick (segment) glyphs expect."""
-    t = week.index.to_numpy()
-    op, hi, lo, cl = (week[c].to_numpy() for c in ("open", "high", "low", "close"))
-    return {"left": t, "right": t + np.timedelta64(5 * 60 * 10**6, "ns"),
-            "top": np.maximum(op, cl), "bottom": np.minimum(op, cl),
-            "hi": hi, "lo": lo,
-            "color": np.where(cl >= op, UP, DOWN),
-            "stamp": [ts.strftime("%Y-%m-%d %H:%M") for ts in week.index],
-            "open": op, "high": hi, "low": lo, "close": cl}
 
 
 def build_app(bars, weeks, levels_path, queue_path, rng=None):

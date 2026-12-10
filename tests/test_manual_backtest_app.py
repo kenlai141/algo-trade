@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 from bokeh.document import Document
 from bokeh.models import DataRange1d
+from bokeh.models.tickers import DatetimeTicker
 
 from alpharesearch import config
 from alpharesearch import indicators as IND
@@ -522,3 +523,70 @@ class TestIndicatorRows:
         app._sync_ind_param_inputs(ctx)
         assert list(ctx["ind_inputs"]) == ["period"]
         assert ctx["ind_inputs"]["period"].value == "14"   # RSI's default, not EMA's
+
+
+def _walk(layout):
+    """Every model in a layout tree, so a test can ask whether a figure is still on the page."""
+    yield layout
+    for child in getattr(layout, "children", []):
+        yield from _walk(child)
+
+
+class TestEquityOnTheBarAxis:
+    """The third thing that has to agree with the candles.
+
+    A datetime axis put the curve on a scale whose neighbours are bar units: it slid off screen
+    whenever the price chart was framed in bars, and a weekend stretched it for no reason.
+    """
+
+    def test_the_curve_shares_the_price_axis_object(self, ctx, app):
+        assert ctx["eq"].x_range is ctx["fig"].x_range
+
+    def test_nothing_about_it_is_a_clock_axis_anymore(self, ctx, app):
+        assert not isinstance(ctx["eq"].xaxis[0].ticker, DatetimeTicker)
+        assert ctx["eq"].xaxis[0].visible is False     # the price chart owns the time labels
+
+    def test_its_points_sit_on_the_bar_of_each_exit(self, ctx, app):
+        _start_step(app, ctx, "2025-03-04 01:00")
+        app._call(ctx, lambda s: s.decide("long"))
+        app._call(ctx, lambda s: s.step(3))
+        app._call(ctx, lambda s: s.decide("flat"))
+        s = ctx["session"]
+        assert list(ctx["eq_src"].data["x"]) == [app._pos(s, t["exit_ts"]) for t in s.trades]
+        assert "t" not in ctx["eq_src"].data
+
+    def test_it_no_longer_stretches_across_the_overnight_gap(self, ctx, app):
+        """Two exits either side of the daily break: hours apart on the clock, one bar apart
+        on the axis, which is the whole point of the change."""
+        _start_step(app, ctx, "2025-03-04 01:00")
+        s = ctx["session"]
+        # Step to the last bar of the current trading day (the count follows the fixture, so
+        # the exit really straddles a break), then reveal the first bar of the next day.
+        cur_day = s.bars.index[s.cursor].normalize()
+        last_of_day = max(i for i in range(s.cursor, len(s.bars))
+                          if s.bars.index[i].normalize() == cur_day)
+        app._call(ctx, lambda s: s.decide("long"))
+        app._call(ctx, lambda s: s.step(last_of_day - s.cursor))   # to the last bar of the day
+        app._call(ctx, lambda s: s.decide("flat"))
+        app._call(ctx, lambda s: s.step())              # the first bar of the next day
+        app._call(ctx, lambda s: s.decide("long"))
+        app._call(ctx, lambda s: s.decide("flat"))
+        s, data = ctx["session"], ctx["eq_src"].data
+        t0, t1 = [t["exit_ts"] for t in s.trades]
+        gap_bars = s.bars.index.get_loc(t1) - s.bars.index.get_loc(t0)
+        assert (t1 - t0) > pd.Timedelta(hours=20) and gap_bars == 1
+        assert data["x"][1] - data["x"][0] == pytest.approx(1)
+
+    def test_an_unstarted_session_shows_no_curve(self, ctx, app):
+        assert ctx["eq_src"].data == {"x": [], "equity": []}
+        ctx["start_in"].value = "2025-03-04 01:00"
+        app._start(ctx)
+        assert list(ctx["eq_src"].data["x"]) == []
+
+    def test_the_equity_figure_stays_in_the_page_below_the_panes(self, zig_ctx, app):
+        """Adding a pane must not push the curve out of the layout."""
+        _start_step(app, zig_ctx, "2025-03-03 08:00")
+        _add(app, zig_ctx, "RSI", period=14)
+        root = zig_ctx["doc"].roots[0]
+        assert any(m is zig_ctx["eq"] for m in _walk(root))
+        assert list(zig_ctx["eq_src"].data["x"]) == []   # the session has no closed trades yet

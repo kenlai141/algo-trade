@@ -65,11 +65,15 @@ def build_app(bars, trades_path, session_path, indicators_path):
     fig.segment(x0="x0", y0="y0", x1="x1", y1="y1", source=seg_src,
                 line_color="color", line_width=2, name="trades")
 
-    eq = figure(x_axis_type="datetime", width=1180, height=170,
+    # One x_range object shared with the price chart: the curve, the panes and the candles pan
+    # and zoom together with no callback. The y range stays its own, so the whole run's
+    # high-water mark is still readable however tightly the price chart is zoomed.
+    eq = figure(x_range=fig.x_range, width=1180, height=170,
                 y_range=DataRange1d(range_padding=0.1), title="Trade equity (net, log)")
-    eq_src = ColumnDataSource(data={"t": [], "equity": []})
-    eq.line("t", "equity", source=eq_src, line_color="#5b8def", line_width=2)
-    eq.scatter("t", "equity", source=eq_src, size=4, color="#5b8def")
+    eq.xaxis[0].visible = False
+    eq_src = ColumnDataSource(data={"x": [], "equity": []})
+    eq.line("x", "equity", source=eq_src, line_color="#5b8def", line_width=2)
+    eq.scatter("x", "equity", source=eq_src, size=4, color="#5b8def")
 
     start_in = TextInput(title="Start (HKT)", value="", width=210,
                          placeholder="2025-03-03 08:00")
@@ -97,7 +101,7 @@ def build_app(bars, trades_path, session_path, indicators_path):
     ctx = {"bars": bars, "session": None, "trades_path": str(trades_path),
            "session_path": str(session_path), "fig": fig, "cursor": cursor,
            "bar_src": bar_src, "marker_src": marker_src, "seg_src": seg_src,
-           "eq_src": eq_src, "start_in": start_in, "tf_sel": tf_sel, "cost_in": cost_in,
+           "eq": eq, "eq_src": eq_src, "start_in": start_in, "tf_sel": tf_sel, "cost_in": cost_in,
            "ind_sel": ind_sel, "ind_add": ind_add, "ind_inputs": {},
            "ind_param_box": ind_param_box, "ind_list_box": ind_list_box,
            "pane_box": ind_pane_box, "indicators": [],
@@ -432,6 +436,7 @@ def _render(ctx):
     if s is None:
         ctx["bar_src"].data = candle_data(ctx["bars"].iloc[:0], pos=np.arange(0))
         ctx["cursor"].visible = False
+        ctx["eq_src"].data = {"x": [], "equity": []}
         for div in (ctx["bar_div"], ctx["pos_div"], ctx["stats_div"]):
             div.text = ""
         return
@@ -441,10 +446,10 @@ def _render(ctx):
     ctx["cursor"].visible = True
     _markers(ctx, s)
     _draw_indicators(ctx)
-    run, ts, cum = 0.0, [], []
+    run, xs, cum = 0.0, [], []
     for t in s.trades:
-        run += t["ret_net"]; ts.append(t["exit_ts"]); cum.append(run)
-    ctx["eq_src"].data = {"t": ts, "equity": cum}
+        run += t["ret_net"]; xs.append(_pos(s, t["exit_ts"])); cum.append(run)
+    ctx["eq_src"].data = {"x": xs, "equity": cum}
     _fit(ctx, s)
     b = s.bars.iloc[s.cursor]
     ctx["bar_div"].text = (f"<b>Bar</b><br>{s.bars.index[s.cursor]:%Y-%m-%d %H:%M}<br>"

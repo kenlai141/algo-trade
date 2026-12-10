@@ -108,8 +108,9 @@ it returns — and a registered entry that forgets it fails a registry test, not
 matching the six inline uses in `features.py` and `regime.py` so a chart EMA and a feature
 EMA cannot drift apart. `rsi()` is imported from `alpharesearch.features`, not reimplemented.
 
-Colours come from `PALETTE` by position in the user's list, so EMA 20 and EMA 200 are always
-visibly different. The list order is also the draw order.
+Colours come from `PALETTE`, consumed one entry per line drawn and in the user's list order, so
+EMA 20 and EMA 200 are visibly different and so is the second line of the instance behind a
+multi-series one. The list order is also the draw order.
 
 **Validation** lives in `parse_params(ind, raw)`: values are coerced to float, rounded to
 whole bars where the param is an integer window, and must fall inside `[lo, hi]`. Anything
@@ -130,8 +131,9 @@ Every y array is the same length as x, with NaNs left in place: Bokeh breaks the
 NaN, which is the honest rendering of "not enough history yet".
 
 That matters more than it sounds. `features.rsi` uses `wilder_smooth`, which sets
-`min_periods=n`, so **RSI(14) is NaN for its first 13 bars** — and on a strictly rising
-series the down-average is zero and RSI is NaN *everywhere*. The repo's own
+`min_periods=n`, so **RSI(14) is NaN for its first 14 bars** (indices 0-13; `diff()` spends
+one) — and on a strictly rising series the down-average is zero and RSI is NaN *everywhere*.
+The repo's own
 `synth_week_bars` fixture only rises, so an RSI test written against it would pass while
 drawing an empty pane. Tests therefore use a zig-zag fixture — `zigzag_bars`, added to
 `tests/conftest.py` — and the all-NaN case is pinned as its own test so it stays documented
@@ -156,6 +158,12 @@ bar units — a defect left by 68d2ad3, fixed here: it takes the shared `x_range
 `_pos(exit_ts)` instead of the raw timestamp, and its x axis is hidden. Consequence worth
 knowing: the equity curve now shows the trades inside the visible window instead of
 auto-ranging over all of them, which is the point of aligning the axes.
+
+Its units are the ones the panel actually holds: the running sum of `ret_net` times 1e4,
+titled **"Cumulative net return (bps)"**. `summarize()` reports the same quantity as
+`net_bps`, so the last point on the curve is the number in the Stats div. The title it
+arrived with ("Trade equity (net, log)") named neither the units nor the scale — nothing in
+the app takes a log of anything.
 
 ## 6. When values are recomputed
 
@@ -184,6 +192,12 @@ Values are never stored — only the request to compute them. `load_settings` ra
 status line, because a damaged preference file must not block trading (the `session.json`
 rule, with a note added). An unknown `id` in the file is skipped with a note naming it, so a
 registry entry removed later does not brick the app.
+
+Two windows on one checkout share the file, and every structural change rewrites the whole
+list, so a save names the text it last saw: if the file no longer holds it, the write is
+refused, the other window's content becomes this window's baseline, and the status line says
+the change was not saved. Refusing once beats silently destroying a setup never seen here,
+and adopting their text beats wedging the writer shut.
 
 ## 8. Controls
 
@@ -220,9 +234,10 @@ RSI 14         ■ #ab47bc   period [14]   [×]
 |---|---|
 | period blank / not a number / out of range | status line, nothing added or changed |
 | unknown indicator id in `indicators.json` | that entry skipped, note names it, rest loads |
-| `indicators.json` malformed | treated as absent, note shown, app starts |
+| `indicators.json` malformed, or not even decodable as text | treated as absent, note shown, app starts |
 | indicator all-NaN in the visible window (short history, rising-only series) | empty line, no error, no axis distortion (fixed pane range keeps its scale) |
 | no session started yet | indicator rows render against the loaded frame but draw nothing; controls still work so you can set up before starting |
+| registry holds nothing at all | empty dropdown, `+ Add` disabled, page opens and the replay is unaffected |
 | pane count large enough to hit `PRICE_MIN_H` | price chart stops shrinking; panes keep their height |
 
 ## 11. Testing

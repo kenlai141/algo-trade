@@ -22,7 +22,8 @@ import pandas as pd
 from .features import rsi as _wilder_rsi
 
 KINDS = ("overlay", "pane")
-# Assigned by position in the user's list, so two EMAs are always visibly different.
+# Consumed one entry per line drawn, in the user's list order, so neither two EMAs nor two
+# MACDs can start on the same colour. Six entries: a longer setup wraps.
 PALETTE = ("#f2a93b", "#5b8def", "#ab47bc", "#26c6da", "#8d6e63", "#d4e157")
 
 
@@ -163,7 +164,7 @@ def load_settings(path) -> list[dict]:
         return []
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError) as exc:
         raise MalformedIndicatorsError(f"{p}: {exc}") from None
     if not isinstance(raw, list):
         raise MalformedIndicatorsError(f"{p}: expected a list, got {type(raw).__name__}")
@@ -174,12 +175,40 @@ def load_settings(path) -> list[dict]:
     return [{"id": str(i["id"]), "params": dict(i["params"])} for i in raw]
 
 
-def save_settings(items: list[dict], path) -> None:
+def settings_payload(items: list[dict]) -> str:
+    """The exact text `save_settings` writes. A caller that wants to know whether the file still
+    holds what it last saw has to predict that text, so the format belongs here and not there."""
+    return json.dumps(items, indent=1)
+
+
+def save_settings(items: list[dict], path, expected: str | None = None) -> bool:
+    """Write the list atomically; say whether the file now holds it.
+
+    With `expected` this is a compare-and-swap: the write is refused if the file holds anything
+    else. Two browser tabs share this file, and the one left open from earlier would otherwise
+    destroy a setup made in the other without a word. A file that is not there is never a
+    conflict - there is nothing to lose - and `expected=None` keeps the plain overwrite that the
+    first save of a session makes.
+
+    A file that cannot even be decoded counts as "not what we last saw": refusing is the only
+    answer that cannot destroy something, and the caller reads it as a conflict rather than an
+    exception, so one bad byte never interrupts a replay.
+    """
     p = Path(path)
+    if expected is not None:
+        try:
+            current = p.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            current = None          # nothing to overwrite, so nothing to conflict with
+        except (OSError, UnicodeDecodeError):
+            return False
+        if current is not None and current != expected:
+            return False
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(items, indent=1), encoding="utf-8")
+    tmp.write_text(settings_payload(items), encoding="utf-8")
     os.replace(tmp, p)
+    return True
 
 
 def prune(items: list[dict]) -> tuple[list[dict], list[str]]:

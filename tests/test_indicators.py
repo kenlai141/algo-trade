@@ -161,6 +161,15 @@ class TestSettings:
         with pytest.raises(IND.MalformedIndicatorsError):
             IND.load_settings(p)
 
+    def test_bytes_that_are_not_text_at_all_count_as_malformed(self, tmp_path):
+        """Saved in another encoding, truncated by a full disk, or just binary: the decode fails
+        before any JSON runs, and a preferences file that cannot be read has to degrade the same
+        way as one that cannot be understood rather than take the page down."""
+        p = tmp_path / "indicators.json"
+        p.write_bytes(b'[{"id": "ema\xff", "params": {}}]')
+        with pytest.raises(IND.MalformedIndicatorsError):
+            IND.load_settings(p)
+
     def test_prune_drops_entries_whose_indicator_no_longer_exists(self):
         items = [{"id": "ema", "params": {"period": 5}}, {"id": "gone", "params": {}}]
         kept, skipped = IND.prune(items)
@@ -173,6 +182,57 @@ class TestSettings:
         kept, skipped = IND.prune([{"id": "ema", "params": {"period": 5}}, {"params": {}}])
         assert [k["id"] for k in kept] == ["ema"]
         assert len(skipped) == 1 and isinstance(skipped[0], str)
+
+
+class TestConcurrentWrite:
+    """Two browser tabs are two applications sharing one preferences file.
+
+    Every structural change rewrites the whole list, so a tab left open from earlier silently
+    destroys the setup made in the other. A writer that says what it last read can be refused
+    instead; a writer that says nothing keeps the old, unconditional behaviour.
+    """
+
+    MINE = [{"id": "ema", "params": {"period": 20}}]
+    THEIRS = [{"id": "rsi", "params": {"period": 7}}]
+
+    def test_a_save_can_refuse_to_overwrite_text_it_never_read(self, tmp_path):
+        p = tmp_path / "indicators.json"
+        IND.save_settings(self.MINE, p)
+        seen = IND.settings_payload(self.MINE)          # what this window believes is on disk
+        IND.save_settings(self.THEIRS, p)               # the other window writes
+        refused = IND.save_settings([{"id": "ema", "params": {"period": 50}}], p, expected=seen)
+        assert refused is False
+        assert IND.load_settings(p) == self.THEIRS      # its setup survived the collision
+
+    def test_an_expected_text_that_still_matches_writes(self, tmp_path):
+        p = tmp_path / "indicators.json"
+        IND.save_settings(self.MINE, p)
+        assert IND.save_settings(self.MINE, p, expected=IND.settings_payload(self.MINE)) is True
+        assert IND.load_settings(p) == self.MINE
+
+    def test_a_missing_file_is_never_a_conflict(self, tmp_path):
+        """Nothing is there to destroy, and an expected text that cannot match because the file
+        was deleted out from under us must not wedge the app into never saving again."""
+        p = tmp_path / "absent.json"
+        assert IND.save_settings(self.MINE, p, expected=IND.settings_payload(self.MINE)) is True
+        assert IND.load_settings(p) == self.MINE
+
+    def test_settings_payload_is_the_text_the_writer_writes(self, tmp_path):
+        """The caller has to predict the file to recognise it later, so the text handed back by
+        a successful save must be exactly what the payload says it will be."""
+        p = tmp_path / "indicators.json"
+        text = IND.settings_payload(self.MINE)
+        assert IND.save_settings(self.MINE, p, expected=None) is True
+        assert p.read_text(encoding="utf-8") == text
+
+    def test_a_file_that_cannot_be_decoded_refuses_rather_than_raising(self, tmp_path):
+        """The compare needs to read the file, and an unreadable file is by definition not the
+        text we last saw. Raising here would stop a save mid-replay; refusing costs one note and
+        leaves the caller free to adopt `None` and write next time."""
+        p = tmp_path / "indicators.json"
+        p.write_bytes(b"\xff\xfe-not utf-8")
+        assert IND.save_settings(self.MINE, p, expected=IND.settings_payload(self.MINE)) is False
+        assert p.read_bytes() == b"\xff\xfe-not utf-8"      # and nothing was destroyed
 
 
 class TestExtensible:

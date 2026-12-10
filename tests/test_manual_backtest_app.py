@@ -66,7 +66,11 @@ def _start_step(app, ctx, start, steps=20):
     rising fixture; this one takes the start date because the pane tests need `zig_ctx`'s.)"""
     ctx["start_in"].value = start
     app._start(ctx)
+    # A start date outside the bars used to leave ctx["session"] as None and every assertion
+    # below it still passing, because a pane and its tools exist before any replay does.
+    assert ctx["session"] is not None, f"{start!r} never started a session: {ctx['status'].text}"
     app._call(ctx, lambda s: s.step(steps))
+    assert ctx["session"].cursor > ctx["session"].warm_i
     return ctx["session"]
 
 
@@ -592,6 +596,31 @@ class TestEquityOnTheBarAxis:
         assert any(m is zig_ctx["eq"] for m in _walk(root))
         assert list(zig_ctx["eq_src"].data["x"]) == []   # the session has no closed trades yet
 
+    def test_the_curve_ends_where_the_stats_say_the_run_finished(self, ctx, app):
+        """One number, two places. The panel plots the cumulative net return the Stats div
+        reports, so the last point of the curve is that figure rather than a scaled echo of it -
+        which is what let the panel be labelled as something the code never computed."""
+        ctx["start_in"].value = "2025-03-03 00:00"
+        ctx["cost_in"].value = "0"
+        app._start(ctx)
+        for _ in range(3):
+            app._call(ctx, lambda s: s.decide("long"))
+            app._call(ctx, lambda s: s.step(2))
+            app._call(ctx, lambda s: s.decide("flat"))
+            app._call(ctx, lambda s: s.step())
+        s = ctx["session"]
+        assert len(s.trades) == 3
+        assert ctx["eq_src"].data["equity"][-1] == pytest.approx(s.stats()["net_bps"])
+
+    def test_the_title_promises_only_what_the_panel_does(self, ctx):
+        """There was never a log scale: `figure` was built with the default linear one, and
+        cumulative return falls below zero on a losing run, which a log axis cannot draw. The
+        quantity is a return, not an account balance, and it is now said in the same bps the
+        rest of the page uses."""
+        title = ctx["eq"].title.text.lower()
+        assert "log" not in title and "equity" not in title
+        assert "return" in title and "bps" in title
+
 
 class TestRestoreAndHonesty:
     """The setup comes back, and it changes nothing about the money."""
@@ -651,6 +680,22 @@ class TestRestoreAndHonesty:
         assert (root / "indicators.json").read_text(encoding="utf-8") == "{not json"
         assert ctx["session"] is None                  # and the app is otherwise untouched
 
+    def test_a_file_that_is_not_even_text_still_leaves_a_working_page(self, tmp_path, app):
+        """`{not json` is readable and unintelligible; a stray encoding is neither. Both mean "this
+        file cannot be used", both have to degrade to a note, and the next edit has to be able to
+        save - otherwise one bad byte permanently costs the user their preferences file."""
+        root = tmp_path / "binary"
+        root.mkdir()
+        (root / "indicators.json").write_bytes(b"\xff\xfenonsense")
+        ctx = app.init(Document(), bars=zigzag_bars(240), trades_path=root / "trades.csv",
+                       session_path=root / "session.json",
+                       indicators_path=root / "indicators.json")
+        assert ctx["indicators"] == [] and "indicators.json" in ctx["status"].text
+        _start_step(app, ctx, "2025-03-03 08:00")
+        _add(app, ctx, "EMA", period=20)
+        assert json.loads((root / "indicators.json").read_text()) == \
+            [{"id": "ema", "params": {"period": 20}}]
+
     def test_an_unknown_id_is_skipped_by_name_and_the_rest_survive(self, tmp_path, app):
         ctx = self._fresh(app, tmp_path, zigzag_bars(240),
                           [{"id": "ema", "params": {"period": 20}},
@@ -691,6 +736,26 @@ class TestRestoreAndHonesty:
         assert before == (Path(ctx["trades_path"]).read_bytes(),
                           Path(ctx["session_path"]).read_bytes())
 
+    def test_a_stale_window_does_not_erase_another_ones_setup(self, tmp_path, app):
+        """Two tabs, one file. The tab that has not seen the other's write is told rather than
+        quietly winning, and it is not wedged afterwards: the collision becomes its new baseline,
+        so the next change saves as usual."""
+        ctx = self._fresh(app, tmp_path, zigzag_bars(240), [], name="twotabs")
+        _start_step(app, ctx, "2025-03-03 08:00")
+        _add(app, ctx, "EMA", period=20)
+        other = [{"id": "rsi", "params": {"period": 14}}]
+        app.ind.save_settings(other, ctx["indicators_path"])      # the second window writes
+        # Typing in the row's box is the whole user action here, and calling `_retune` again
+        # would be a second edit - which by design is allowed to save once the collision has
+        # been adopted as this window's baseline.
+        ctx["indicators"][0]["inputs"]["period"].value = "50"
+        assert json.loads(Path(ctx["indicators_path"]).read_text()) == other
+        assert "not saved" in ctx["status"].text
+        assert ctx["indicators"][0]["params"]["period"] == 50     # the screen kept what we did
+        _add(app, ctx, "EMA", period=8)
+        saved = json.loads(Path(ctx["indicators_path"]).read_text())
+        assert [i["id"] for i in saved] == ["ema", "ema"]        # and saving still works
+
 
 class TestSharedChrome:
     """A pane is the same chart cut into pieces, so it must not grow its own controls.
@@ -703,20 +768,20 @@ class TestSharedChrome:
     """
 
     def test_a_pane_and_the_equity_curve_carry_no_tools(self, zig_ctx, app):
-        _start_step(app, zig_ctx, "2025-03-04 01:00")
+        _start_step(app, zig_ctx, "2025-03-03 08:00")
         _add(app, zig_ctx, "RSI")
         assert list(zig_ctx["pane_box"].children[0].tools) == []
         assert list(zig_ctx["eq"].tools) == []
 
     def test_only_the_price_chart_offers_a_toolbar(self, zig_ctx, app):
-        _start_step(app, zig_ctx, "2025-03-04 01:00")
+        _start_step(app, zig_ctx, "2025-03-03 08:00")
         _add(app, zig_ctx, "RSI")
         assert zig_ctx["pane_box"].children[0].toolbar_location is None
         assert zig_ctx["eq"].toolbar_location is None
         assert zig_ctx["fig"].toolbar_location == "right"      # one, where the candles are
 
     def test_the_price_chart_keeps_the_tools_the_panes_gave_up(self, zig_ctx, app):
-        _start_step(app, zig_ctx, "2025-03-04 01:00")
+        _start_step(app, zig_ctx, "2025-03-03 08:00")
         _add(app, zig_ctx, "RSI")
         names = [type(t).__name__ for t in zig_ctx["fig"].tools]
         assert "WheelZoomTool" in names and "ResetTool" in names
@@ -724,7 +789,7 @@ class TestSharedChrome:
     def test_a_panes_gridlines_land_on_the_labelled_bars(self, zig_ctx, app):
         """A `Grid` with no ticker of its own follows its axis's, so handing the pane the price
         chart's `FixedTicker` is what lines the two sets of vertical lines up."""
-        _start_step(app, zig_ctx, "2025-03-04 01:00")
+        _start_step(app, zig_ctx, "2025-03-03 08:00")
         _add(app, zig_ctx, "RSI")
         ticker = zig_ctx["fig"].xaxis[0].ticker
         assert zig_ctx["pane_box"].children[0].xaxis[0].ticker is ticker
@@ -741,3 +806,81 @@ class TestSharedChrome:
         assert wide
         ctx["fig"].width = 480
         assert list(ctx["fig"].xaxis[0].ticker.ticks) != wide
+
+
+class TestInstanceColours:
+    """Colour is allocated per line drawn, not per instance listed.
+
+    The palette has six entries and one instance can draw several lines, so an instance's colours
+    have to be a block of them: two MACDs would otherwise both start on the same colour, and the
+    row's swatch - which showed the instance's position rather than its lines - would name only
+    the first of the three colours its own pane is drawn in. Single-series indicators are
+    unaffected, which is what the two-EMA test above already pins.
+    """
+
+    @pytest.fixture
+    def pair_ctx(self, tmp_path, app):
+        """A MACD-shaped overlay registered just long enough to be added twice."""
+        IND.register(IND.Indicator(
+            id="_pair", label="Pair", kind="overlay",
+            params=(IND.Param("period", "period", 5, 1, 500),),
+            compute=lambda bars, period: {"fast": IND.ema(bars["close"], period),
+                                          "slow": IND.ema(bars["close"], period * 2)},
+            series=("fast", "slow")))
+        try:
+            ctx = app.init(Document(), bars=zigzag_bars(240), trades_path=tmp_path / "t.csv",
+                           session_path=tmp_path / "s.json",
+                           indicators_path=tmp_path / "i.json")
+            _start_step(app, ctx, "2025-03-03 08:00")
+            yield ctx
+        finally:
+            IND.INDICATORS.pop("_pair", None)
+
+    @staticmethod
+    def _lines(ctx):
+        return [r.glyph.line_color for r in ctx["fig"].renderers
+                if getattr(r, "name", "") == "indicator"]
+
+    def test_each_line_of_an_instance_takes_its_own_colour(self, pair_ctx, app):
+        _add(app, pair_ctx, "Pair")
+        assert self._lines(pair_ctx) == [IND.PALETTE[0], IND.PALETTE[1]]
+
+    def test_two_instances_do_not_share_a_colour(self, pair_ctx, app):
+        """The collision the old rule hid: with two lines each, instance 1 started where instance
+        0 had only just finished, so both drew a PALETTE[1] line."""
+        _add(app, pair_ctx, "Pair")
+        _add(app, pair_ctx, "Pair", period=20)
+        cols = self._lines(pair_ctx)
+        assert cols == [IND.PALETTE[j] for j in range(4)]
+        assert len(set(cols)) == 4
+
+    def test_a_row_swatch_shows_every_colour_that_instance_draws(self, pair_ctx, app):
+        _add(app, pair_ctx, "Pair")
+        _add(app, pair_ctx, "Pair", period=20)
+        rows = pair_ctx["ind_list_box"].children
+        first, second = rows[0].children[0].text, rows[1].children[0].text
+        assert IND.PALETTE[0] in first and IND.PALETTE[1] in first
+        assert IND.PALETTE[2] not in first and IND.PALETTE[3] not in first
+        assert IND.PALETTE[2] in second and IND.PALETTE[3] in second
+
+
+class TestEmptyRegistry:
+    """An app with nothing to add is a valid state, not a crash.
+
+    `build_app` took the dropdown's first option by index, so removing the last registered
+    indicator would have taken the whole page down - the one failure mode that this module's
+    own extensibility makes reachable, since a registry is meant to be edited.
+    """
+
+    def test_nothing_to_add_leaves_the_controls_inert_and_the_replay_working(
+            self, tmp_path, app, monkeypatch):
+        monkeypatch.setattr(IND, "INDICATORS", {})
+        ctx = app.init(Document(), bars=zigzag_bars(240), trades_path=tmp_path / "t.csv",
+                       session_path=tmp_path / "s.json",
+                       indicators_path=tmp_path / "i.json")
+        assert ctx["ind_sel"].value == "" and ctx["ind_add"].disabled is True
+        assert ctx["ind_param_box"].children == [] and ctx["ind_list_box"].children == []
+        app._add_indicator(ctx)                       # the button is disabled, the path is not
+        assert ctx["indicators"] == [] and "no indicators" in ctx["status"].text
+        _start_step(app, ctx, "2025-03-03 08:00")     # the replay itself is untouched
+        assert ctx["session"].cursor > 0 and ctx["pane_box"].children == []

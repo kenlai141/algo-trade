@@ -74,7 +74,7 @@ def build_app(bars, trades_path, session_path, indicators_path):
     # the session. Its x axis is hidden but keeps the price chart's ticker, so the grid lines
     # fall on the labelled bars instead of round numbers of its own choosing.
     eq = figure(x_range=fig.x_range, width=1180, height=170, tools=[], toolbar_location=None,
-                y_range=DataRange1d(range_padding=0.1), title="Trade equity (net, log)")
+                y_range=DataRange1d(range_padding=0.1), title="Cumulative net return (bps)")
     eq.xaxis[0].visible = False
     eq.xaxis[0].ticker = fig.xaxis[0].ticker
     eq_src = ColumnDataSource(data={"x": [], "equity": []})
@@ -97,8 +97,11 @@ def build_app(bars, trades_path, session_path, indicators_path):
     bar_div, pos_div, stats_div, status = (Div(text="", sizing_mode="stretch_width") for _ in range(4))
 
     # Indicators: the settings list is the truth, renderers are derived from it.
-    ind_sel = Select(title="Indicator", value=ind.listing()[0].label,
-                     options=[i.label for i in ind.listing()], width=140)
+    # An empty registry is a state and not a crash: the page still has to open with nothing to
+    # add, because the registry is meant to be edited and this line used to index into it.
+    options = [i.label for i in ind.listing()]
+    ind_sel = Select(title="Indicator", value=options[0] if options else "",
+                     options=options, width=140)
     ind_add = Button(label="Add", button_type="primary")
     ind_param_box = column(sizing_mode="stretch_width")   # param inputs for the Add row
     ind_list_box = column(sizing_mode="stretch_width")    # one row per active indicator
@@ -126,6 +129,7 @@ def build_app(bars, trades_path, session_path, indicators_path):
     ind_sel.on_change("value", lambda attr, old, new: _sync_ind_param_inputs(ctx))
     ind_add.on_click(lambda ev: _add_indicator(ctx))
     _sync_ind_param_inputs(ctx)
+    ind_add.disabled = not options
     # Zooming or panning by hand changes which bars are on screen, and with them the labels.
     fig.x_range.on_change("start", lambda attr, old, new: _label_axis(ctx))
     fig.x_range.on_change("end", lambda attr, old, new: _label_axis(ctx))
@@ -228,6 +232,10 @@ def _sync_ind_param_inputs(ctx):
     This is the seam that lets a three-parameter indicator appear later without the app
     knowing it exists: the row is generated from the registry, not written out.
     """
+    if not ctx["ind_sel"].options:
+        ctx["ind_inputs"] = {}
+        ctx["ind_param_box"].children = []
+        return
     spec = _ind_by_label(ctx["ind_sel"].value)
     ctx["ind_inputs"] = {p.name: TextInput(title=p.label, value=f"{p.default:g}", width=90)
                          for p in spec.params}
@@ -250,6 +258,9 @@ def _draw_indicators(ctx):
 
 
 def _add_indicator(ctx):
+    if not ctx["ind_sel"].options:
+        _note(ctx, "no indicators registered")
+        return
     spec = _ind_by_label(ctx["ind_sel"].value)
     try:
         params = ind.parse_params(spec, _raw_params(ctx))
@@ -260,23 +271,24 @@ def _add_indicator(ctx):
     _sync_indicators(ctx)
 
 
-def _overlay(ctx, spec, item, slot):
-    """One line per declared series, all on the price chart, colours cycled by list position.
+def _overlay(ctx, spec, item):
+    """One line per declared series, all on the price chart, in the instance's block of colours.
 
-    `slot` is the instance's index in the user's list, so EMA 20 and EMA 200 cannot share a
-    colour; a multi-series indicator (MACD later) steps through the palette per line.
+    `item["colours"]` is allocated once in `_sync_indicators`, one palette entry per line drawn
+    before it: a two-series instance takes two, so the instance behind it starts after them
+    instead of starting on the second one, and the row's swatch shows the same list.
     """
     src = ColumnDataSource(data={"x": np.arange(0)})
     item["names"] = spec.series
     item["src"] = src
     for j, name in enumerate(spec.series):
         ctx["fig"].line(x="x", y=name, source=src, name="indicator",
-                        line_color=ind.PALETTE[(slot + j) % len(ind.PALETTE)],
+                        line_color=item["colours"][j],
                         line_width=1.6)
     return src
 
 
-def _pane(ctx, spec, item, slot):
+def _pane(ctx, spec, item):
     """A pane-type indicator gets its own figure, stacked under the price chart.
 
     `x_range` is the price chart's object, not a copy, so a pan or a zoom moves the candles,
@@ -307,7 +319,7 @@ def _pane(ctx, spec, item, slot):
     item["pane"] = pane
     for j, name in enumerate(spec.series):
         pane.line(x="x", y=name, source=src, name="indicator",
-                  line_color=ind.PALETTE[(slot + j) % len(ind.PALETTE)], line_width=1.6)
+                  line_color=item["colours"][j], line_width=1.6)
     return pane
 
 
@@ -331,9 +343,8 @@ def _indicator_rows(ctx):
     label Div rather than rebuilding the row, so the box under the user's caret survives.
     """
     rows = []
-    for slot, item in enumerate(ctx["indicators"]):
+    for item in ctx["indicators"]:
         spec = ind.get(item["id"])
-        colour = ind.PALETTE[slot % len(ind.PALETTE)]
         item["tag_div"] = Div(text=_ind_tag(spec, item), width=140)
         item["inputs"] = {}
         for p in spec.params:
@@ -342,8 +353,8 @@ def _indicator_rows(ctx):
             item["inputs"][p.name] = box
         remove = Button(label="\u00d7", width=44)
         remove.on_click(lambda ev, it=item: _remove_indicator(ctx, it))
-        swatch = Div(text=f'<span style="background:{colour};padding:0 9px">&nbsp;</span>',
-                     width=32)
+        swatch = Div(text="".join(f'<span style="background:{c};padding:0 9px">&nbsp;</span>'
+                                  for c in item["colours"]), width=32)
         rows.append(row(swatch, item["tag_div"], *item["inputs"].values(), remove))
     ctx["ind_list_box"].children = rows
 
@@ -363,7 +374,8 @@ def _retune(ctx, item):
 
 
 def _remove_indicator(ctx, item):
-    """Drop this instance and rebuild the rest, because colour follows list position."""
+    """Drop this instance and rebuild the rest, because each one's colours are the block of the
+    palette left after the instances above it."""
     ctx["indicators"] = [i for i in ctx["indicators"] if i is not item]
     _sync_indicators(ctx)
 
@@ -393,15 +405,37 @@ def _restore_indicators(ctx):
         except ValueError as exc:
             _note(ctx, f"indicators.json: {exc} &middot; skipped")
     ctx["indicators"] = out
+    ctx["ind_expected"] = _indicator_text(ctx)      # the text a later save is checked against
     _sync_indicators(ctx, persist=False)
+
+
+def _indicator_text(ctx):
+    """The file exactly as it stands now, which is what a compare-and-swap has to predict. None
+    when there is nothing usable to compare against - a file that will not decode is no more of a
+    baseline than a missing one is, and saying so is what lets the next edit save."""
+    try:
+        return Path(ctx["indicators_path"]).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def _persist_indicators(ctx):
     """Write the settings list - ids and parameters, never values. A failed write is a note,
-    not a stop: what is on screen is still correct and the replay must carry on."""
+    not a stop: what is on screen is still correct and the replay must carry on.
+
+    Any other window on this checkout shares the file, so the write names the text this window
+    last saw. If it no longer matches, the other window set up something we have never seen, and
+    ours does not silently overwrite it. The refusal is not final: their file becomes our
+    baseline, so the next change here saves.
+    """
+    items = [{"id": i["id"], "params": i["params"]} for i in ctx["indicators"]]
+    text = ind.settings_payload(items)
     try:
-        ind.save_settings([{"id": i["id"], "params": i["params"]}
-                           for i in ctx["indicators"]], ctx["indicators_path"])
+        if ind.save_settings(items, ctx["indicators_path"], expected=ctx.get("ind_expected")):
+            ctx["ind_expected"] = text
+            return
+        ctx["ind_expected"] = _indicator_text(ctx)
+        _note(ctx, "indicators.json changed in another window &middot; this change was not saved")
     except OSError as exc:
         _note(ctx, f"indicators not saved - {exc}")
 
@@ -418,12 +452,16 @@ def _sync_indicators(ctx, persist=True):
     for renderer in [r for r in fig.renderers if getattr(r, "name", "") == "indicator"]:
         fig.renderers.remove(renderer)
     ctx["pane_box"].children = []
-    for slot, item in enumerate(ctx["indicators"]):
+    offset = 0
+    for item in ctx["indicators"]:
         spec = ind.get(item["id"])
+        item["colours"] = [ind.PALETTE[(offset + j) % len(ind.PALETTE)]
+                           for j in range(len(spec.series))]
         if spec.kind == "overlay":
-            _overlay(ctx, spec, item, slot)
+            _overlay(ctx, spec, item)
         else:
-            ctx["pane_box"].children.append(_pane(ctx, spec, item, slot))
+            ctx["pane_box"].children.append(_pane(ctx, spec, item))
+        offset += len(spec.series)
     _indicator_rows(ctx)
     _resize(ctx)
     _draw_indicators(ctx)
@@ -490,7 +528,8 @@ def _render(ctx):
     _draw_indicators(ctx)
     run, xs, cum = 0.0, [], []
     for t in s.trades:
-        run += t["ret_net"]; xs.append(_pos(s, t["exit_ts"])); cum.append(run)
+        run += t["ret_net"] * 1e4
+        xs.append(_pos(s, t["exit_ts"])); cum.append(run)
     ctx["eq_src"].data = {"x": xs, "equity": cum}
     _fit(ctx, s)
     b = s.bars.iloc[s.cursor]

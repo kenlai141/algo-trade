@@ -300,6 +300,56 @@ def _resize(ctx):
                             PRICE_H - PANE_H * len(ctx["pane_box"].children))
 
 
+def _ind_tag(spec, item):
+    vals = " ".join(f"{item['params'][p.name]:g}" for p in spec.params)
+    return f"<b>{spec.label}</b> {vals}"
+
+
+def _indicator_rows(ctx):
+    """One row per instance: colour, name, one box per parameter, a remove button.
+
+    The boxes are generated from the registry, exactly like the Add row, which is what lets a
+    three-parameter indicator arrive later with no change here. A retune refreshes only the
+    label Div rather than rebuilding the row, so the box under the user's caret survives.
+    """
+    rows = []
+    for slot, item in enumerate(ctx["indicators"]):
+        spec = ind.get(item["id"])
+        colour = ind.PALETTE[slot % len(ind.PALETTE)]
+        item["tag_div"] = Div(text=_ind_tag(spec, item), width=140)
+        item["inputs"] = {}
+        for p in spec.params:
+            box = TextInput(title=p.label, value=f"{item['params'][p.name]:g}", width=90)
+            box.on_change("value", lambda attr, old, new, it=item: _retune(ctx, it))
+            item["inputs"][p.name] = box
+        remove = Button(label="\u00d7", width=44)
+        remove.on_click(lambda ev, it=item: _remove_indicator(ctx, it))
+        swatch = Div(text=f'<span style="background:{colour};padding:0 9px">&nbsp;</span>',
+                     width=32)
+        rows.append(row(swatch, item["tag_div"], *item["inputs"].values(), remove))
+    ctx["ind_list_box"].children = rows
+
+
+def _retune(ctx, item):
+    """Re-read one row. Values only: the renderer keeps its place, its colour and the zoom."""
+    spec = ind.get(item["id"])
+    try:
+        params = ind.parse_params(spec, {n: b.value for n, b in item["inputs"].items()})
+    except ValueError as exc:
+        _note(ctx, f"{spec.label}: {exc}")
+        return
+    item["params"] = params
+    item["tag_div"].text = _ind_tag(spec, item)
+    _draw_indicators(ctx)
+    _persist_indicators(ctx)
+
+
+def _remove_indicator(ctx, item):
+    """Drop this instance and rebuild the rest, because colour follows list position."""
+    ctx["indicators"] = [i for i in ctx["indicators"] if i is not item]
+    _sync_indicators(ctx)
+
+
 def _persist_indicators(ctx):
     """Write the settings list - ids and parameters, never values. A failed write is a note,
     not a stop: what is on screen is still correct and the replay must carry on."""
@@ -328,6 +378,7 @@ def _sync_indicators(ctx, persist=True):
             _overlay(ctx, spec, item, slot)
         else:
             ctx["pane_box"].children.append(_pane(ctx, spec, item, slot))
+    _indicator_rows(ctx)
     _resize(ctx)
     _draw_indicators(ctx)
     if persist:

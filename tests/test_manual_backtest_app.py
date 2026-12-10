@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 
 import numpy as np
@@ -8,6 +9,7 @@ from bokeh.document import Document
 from bokeh.models import DataRange1d
 
 from alpharesearch import config
+from alpharesearch import indicators as IND
 from tests.conftest import synth_week_bars, zigzag_bars
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -414,3 +416,109 @@ class TestPaneGeometry:
             assert [r for r in pane.renderers if getattr(r, "name", "") == "guide"] == []
         finally:
             IND.INDICATORS.pop("_auto", None)
+
+
+class TestIndicatorRows:
+    """Every active instance is editable and removable on its own, and the list survives."""
+
+    @staticmethod
+    def _lines(ctx):
+        return [r for r in ctx["fig"].renderers if getattr(r, "name", "") == "indicator"]
+
+    def test_each_instance_gets_a_row_that_names_it(self, ctx, app):
+        _start_step(app, ctx, "2025-03-04 01:00")
+        _add(app, ctx, "EMA", period=20)
+        _add(app, ctx, "EMA", period=200)
+        assert len(ctx["ind_list_box"].children) == 2
+        assert [i["tag_div"].text for i in ctx["indicators"]] == ["<b>EMA</b> 20",
+                                                                  "<b>EMA</b> 200"]
+
+    def test_editing_a_row_retunes_only_that_instance(self, ctx, app):
+        _start_step(app, ctx, "2025-03-04 01:00")
+        _add(app, ctx, "EMA", period=20)
+        _add(app, ctx, "EMA", period=200)
+        first, second = ctx["indicators"]
+        first["inputs"]["period"].value = "50"
+        app._retune(ctx, first)
+        s = ctx["session"]
+        assert [i["params"]["period"] for i in ctx["indicators"]] == [50, 200]
+        assert first["tag_div"].text == "<b>EMA</b> 50"
+        want = IND.render_frame(s.bars, IND.get("ema"), {"period": 50}, s.warm_i, s.cursor)
+        np.testing.assert_allclose(first["src"].data["ema"], want["ema"])
+        other = IND.render_frame(s.bars, IND.get("ema"), {"period": 200}, s.warm_i, s.cursor)
+        np.testing.assert_allclose(second["src"].data["ema"], other["ema"])
+
+    def test_a_retune_does_not_rebuild_the_renderers(self, ctx, app):
+        """The series names of an indicator do not change with its period, so there is nothing
+        structural to rebuild and the user's zoom must survive the edit."""
+        _start_step(app, ctx, "2025-03-04 01:00")
+        _add(app, ctx, "EMA", period=20)
+        renderer = self._lines(ctx)[0]
+        xr = ctx["fig"].x_range
+        window = (xr.start, xr.end)
+        ctx["indicators"][0]["inputs"]["period"].value = "60"
+        app._retune(ctx, ctx["indicators"][0])
+        assert self._lines(ctx) == [renderer]
+        assert (xr.start, xr.end) == window
+
+    def test_a_bad_edit_is_refused_and_changes_nothing(self, ctx, app):
+        _start_step(app, ctx, "2025-03-04 01:00")
+        _add(app, ctx, "EMA", period=20)
+        item = ctx["indicators"][0]
+        renderer = self._lines(ctx)[0]
+        before = np.array(item["src"].data["ema"], dtype=float)
+        item["inputs"]["period"].value = "0"
+        app._retune(ctx, item)
+        assert item["params"] == {"period": 20} and item["tag_div"].text == "<b>EMA</b> 20"
+        np.testing.assert_array_equal(item["src"].data["ema"], before)
+        assert self._lines(ctx) == [renderer]
+        assert "period" in ctx["status"].text
+
+    def test_removing_an_instance_takes_its_line_and_its_pane(self, zig_ctx, app):
+        _start_step(app, zig_ctx, "2025-03-03 08:00")
+        _add(app, zig_ctx, "EMA", period=20)
+        _add(app, zig_ctx, "RSI", period=14)
+        _add(app, zig_ctx, "EMA", period=200)
+        app._remove_indicator(zig_ctx, zig_ctx["indicators"][1])
+        assert [i["id"] for i in zig_ctx["indicators"]] == ["ema", "ema"]
+        assert len(zig_ctx["pane_box"].children) == 0
+        assert len(self._lines(zig_ctx)) == 2
+        assert len({r.glyph.line_color for r in self._lines(zig_ctx)}) == 2   # re-indexed, not reused
+        assert zig_ctx["fig"].height == app.PRICE_H                     # the room came back
+
+    def test_removing_the_last_one_leaves_no_trace(self, ctx, app):
+        _start_step(app, ctx, "2025-03-04 01:00")
+        _add(app, ctx, "EMA", period=20)
+        app._remove_indicator(ctx, ctx["indicators"][0])
+        assert self._lines(ctx) == [] and list(ctx["pane_box"].children) == []
+        assert json.loads(Path(ctx["indicators_path"]).read_text()) == []
+
+    def test_the_file_records_the_request_never_the_numbers(self, ctx, app):
+        _start_step(app, ctx, "2025-03-04 01:00")
+        _add(app, ctx, "EMA", period=20)
+        _add(app, ctx, "RSI", period=9)
+        saved = json.loads(Path(ctx["indicators_path"]).read_text())
+        assert saved == [{"id": "ema", "params": {"period": 20}},
+                         {"id": "rsi", "params": {"period": 9}}]
+
+    def test_a_pan_or_a_zoom_recomputes_nothing(self, ctx, app, monkeypatch):
+        """The values depend on the cursor, not on the viewport: recomputing on every wheel
+        notch is how a chart stutters. `render_frame` is the only place that computes."""
+        _start_step(app, ctx, "2025-03-04 01:00")
+        _add(app, ctx, "EMA", period=20)
+        _add(app, ctx, "RSI", period=14)
+        calls, real = [], IND.render_frame
+        monkeypatch.setattr(IND, "render_frame",
+                            lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+        xr = ctx["fig"].x_range
+        xr.start, xr.end = xr.start + 12, xr.end + 12      # pan
+        xr.start, xr.end = xr.start, xr.end - 6            # zoom
+        assert calls == []
+        app._call(ctx, lambda s: s.step())                 # one bar revealed
+        assert len(calls) == 2                             # once per instance, not per gesture
+
+    def test_choosing_an_indicator_rebuilds_the_inputs_from_the_registry(self, ctx, app):
+        ctx["ind_sel"].value = "RSI"
+        app._sync_ind_param_inputs(ctx)
+        assert list(ctx["ind_inputs"]) == ["period"]
+        assert ctx["ind_inputs"]["period"].value == "14"   # RSI's default, not EMA's

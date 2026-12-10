@@ -52,7 +52,7 @@ def build_app(bars, trades_path, session_path):
         ("low", "@low{0.000}"), ("close", "@close{0.000}")]))
     cursor = Span(dimension="height", location=None, line_color="#777",
                   line_width=1, line_dash="dotted", visible=False)
-    fig.add_renderer(cursor)
+    fig.renderers.append(cursor)
     marker_src = ColumnDataSource(data={"x": [], "y": [], "marker": [], "color": []})
     fig.scatter(x="x", y="y", marker="marker", size=13, source=marker_src,
                 line_color="color", fill_color="color", fill_alpha=0.9, name="markers")

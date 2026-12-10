@@ -1,0 +1,86 @@
+import importlib.util
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from bokeh.document import Document
+
+from tests.conftest import synth_week_bars
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(scope="module")
+def app():
+    spec = importlib.util.spec_from_file_location(
+        "manual_backtest_app", str(ROOT / "scripts" / "manual_backtest_app.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def ctx(tmp_path, app):
+    bars = synth_week_bars("2025-03-03", n_days=5, n_bars=48, start_hour=0)
+    doc = Document()
+    out = app.init(doc, bars=bars, trades_path=tmp_path / "trades.csv",
+                   session_path=tmp_path / "session.json")
+    out["doc"] = doc
+    return out
+
+
+class TestBuild:
+    def test_a_root_is_added_and_no_session_yet(self, ctx):
+        assert len(ctx["doc"].roots) == 1
+        assert ctx["session"] is None
+
+    def test_action_buttons_start_disabled(self, ctx):
+        for name in ("step", "long", "short", "flat", "undo", "stop"):
+            assert ctx["buttons"][name].disabled is True
+
+    def test_importing_the_module_does_not_load_the_csv(self, app):
+        # the curdoc() guard means no session_context -> no init() -> no load_bars()
+        assert app.curdoc().session_context is None
+
+
+class TestStartAndReplay:
+    def test_start_reveals_exactly_one_bar(self, ctx, app):
+        ctx["start_in"].value = "2025-03-03 00:00"
+        app._start(ctx)
+        assert ctx["session"] is not None and ctx["session"].cursor == 0
+        assert len(ctx["bar_src"].data["open"]) == 1
+        for name in ("step", "long", "short", "flat", "stop"):
+            assert ctx["buttons"][name].disabled is False
+
+    def test_bad_start_leaves_no_session_and_says_why(self, ctx, app):
+        ctx["start_in"].value = "2099-01-01"
+        app._start(ctx)
+        assert ctx["session"] is None
+        assert "can't start" in ctx["status"].text
+
+    def test_step_reveals_the_next_bar(self, ctx, app):
+        ctx["start_in"].value = "2025-03-03 00:00"
+        app._start(ctx)
+        app._call(ctx, lambda s: s.step())
+        assert len(ctx["bar_src"].data["open"]) == 2
+
+    def test_a_round_trip_draws_two_markers_and_persists_a_trade(self, ctx, app):
+        ctx["start_in"].value = "2025-03-03 00:00"
+        app._start(ctx)
+        app._call(ctx, lambda s: s.decide("long"))
+        app._call(ctx, lambda s: s.step())
+        app._call(ctx, lambda s: s.decide("flat"))
+        assert len(ctx["marker_src"].data["x"]) == 2          # entry + exit
+        from alpharesearch import manual_backtest as mb
+        saved = mb.load_trades(ctx["trades_path"])
+        assert len(saved) == 1 and saved["side"].iloc[0] == 1
+
+    def test_stats_panel_shows_win_rate(self, ctx, app):
+        ctx["start_in"].value = "2025-03-03 00:00"
+        ctx["cost_in"].value = "0"          # isolate the win-rate display from the cost drag
+        app._start(ctx)
+        app._call(ctx, lambda s: s.decide("long"))
+        app._call(ctx, lambda s: s.step())
+        app._call(ctx, lambda s: s.decide("flat"))           # a winner (rising close)
+        assert "win" in ctx["stats_div"].text
+        assert "100.0%" in ctx["stats_div"].text

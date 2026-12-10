@@ -354,6 +354,34 @@ def _remove_indicator(ctx, item):
     _sync_indicators(ctx)
 
 
+def _restore_indicators(ctx):
+    """Rebuild the saved list at load, and write nothing.
+
+    A damaged preference file must not stand between the user and a replay, so the worst case is
+    "no indicators" plus a line saying so - the `session.json` rule with a note added. Reading is
+    not editing: an entry the app cannot use stays in the file until the next structural change,
+    so loading cannot destroy a setup the user meant to fix by hand. Order survives because it is
+    both the draw order and the colour order.
+    """
+    try:
+        raw = ind.load_settings(ctx["indicators_path"])
+    except ind.MalformedIndicatorsError as exc:
+        _note(ctx, f"indicators.json could not be read ({exc}) &middot; starting with none")
+        return
+    kept, dropped = ind.prune(raw)
+    for stale in dropped:
+        _note(ctx, f"indicators.json: no such indicator {stale!r} &middot; skipped")
+    out = []
+    for item in kept:
+        try:
+            spec = ind.get(item["id"])
+            out.append({"id": spec.id, "params": ind.parse_params(spec, item["params"])})
+        except ValueError as exc:
+            _note(ctx, f"indicators.json: {exc} &middot; skipped")
+    ctx["indicators"] = out
+    _sync_indicators(ctx, persist=False)
+
+
 def _persist_indicators(ctx):
     """Write the settings list - ids and parameters, never values. A failed write is a note,
     not a stop: what is on screen is still correct and the replay must carry on."""
@@ -493,6 +521,7 @@ def init(doc, bars=None, trades_path=None, session_path=None, indicators_path=No
     doc.title = "Manual backtest replay"
     layout, ctx = build_app(bars, trades_path, session_path, indicators_path)
     doc.add_root(layout)
+    _restore_indicators(ctx)
     state = load_session(session_path)
     if state and not state.get("ended") and state.get("session_id"):
         trades = load_trades(trades_path)

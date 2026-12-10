@@ -11,6 +11,7 @@ from bokeh.models.tickers import DatetimeTicker
 
 from alpharesearch import config
 from alpharesearch import indicators as IND
+from alpharesearch import manual_backtest as mb
 from tests.conftest import synth_week_bars, zigzag_bars
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -590,3 +591,102 @@ class TestEquityOnTheBarAxis:
         root = zig_ctx["doc"].roots[0]
         assert any(m is zig_ctx["eq"] for m in _walk(root))
         assert list(zig_ctx["eq_src"].data["x"]) == []   # the session has no closed trades yet
+
+
+class TestRestoreAndHonesty:
+    """The setup comes back, and it changes nothing about the money."""
+
+    @staticmethod
+    def _fresh(app, tmp_path, bars, settings, name="a"):
+        """A separate directory per run, so two apps in one test cannot share a trade file."""
+        root = tmp_path / name
+        root.mkdir()
+        (root / "indicators.json").write_text(json.dumps(settings), encoding="utf-8")
+        return app.init(Document(), bars=bars, trades_path=root / "trades.csv",
+                        session_path=root / "session.json",
+                        indicators_path=root / "indicators.json")
+
+    @staticmethod
+    def _play(app, ctx):
+        ctx["start_in"].value = "2025-03-03 08:00"
+        app._start(ctx)
+        app._call(ctx, lambda s: s.decide("long"))
+        app._call(ctx, lambda s: s.step(5))
+        app._call(ctx, lambda s: s.decide("short"))
+        app._call(ctx, lambda s: s.step(5))
+        app._call(ctx, lambda s: s.decide("flat"))
+        app._call(ctx, lambda s: s.undo())
+        app._call(ctx, lambda s: s.stop("session_end"))
+        return mb.load_trades(ctx["trades_path"])
+
+    def test_a_saved_setup_comes_back_on_the_next_load(self, tmp_path, app):
+        settings = [{"id": "ema", "params": {"period": 20}},
+                    {"id": "ema", "params": {"period": 200}},
+                    {"id": "rsi", "params": {"period": 14}}]
+        ctx = self._fresh(app, tmp_path, zigzag_bars(240), settings)
+        assert [{"id": i["id"], "params": i["params"]} for i in ctx["indicators"]] == settings
+        _start_step(app, ctx, "2025-03-03 08:00")
+        lines = [r for r in ctx["fig"].renderers if getattr(r, "name", "") == "indicator"]
+        assert len(lines) == 2 and len(ctx["pane_box"].children) == 1
+        assert len(ctx["ind_list_box"].children) == 3
+
+    def test_a_restored_instance_is_drawn_not_just_listed(self, tmp_path, app):
+        ctx = self._fresh(app, tmp_path, zigzag_bars(240),
+                          [{"id": "rsi", "params": {"period": 14}}])
+        s = _start_step(app, ctx, "2025-03-03 08:00")
+        data = ctx["indicators"][0]["src"].data
+        assert list(data["x"]) == [i + 0.5 for i in range(s.warm_i, s.cursor + 1)]
+        assert np.isfinite(data["rsi"][14:]).all()
+
+    def test_a_malformed_file_starts_clean_and_is_left_alone(self, tmp_path, app):
+        """A damaged preference file must not stop a replay, and reading it is not editing it."""
+        root = tmp_path / "broken"
+        root.mkdir()
+        (root / "indicators.json").write_text("{not json", encoding="utf-8")
+        ctx = app.init(Document(), bars=zigzag_bars(240), trades_path=root / "trades.csv",
+                       session_path=root / "session.json",
+                       indicators_path=root / "indicators.json")
+        assert ctx["indicators"] == []
+        assert "indicators.json" in ctx["status"].text
+        assert (root / "indicators.json").read_text(encoding="utf-8") == "{not json"
+        assert ctx["session"] is None                  # and the app is otherwise untouched
+
+    def test_an_unknown_id_is_skipped_by_name_and_the_rest_survive(self, tmp_path, app):
+        ctx = self._fresh(app, tmp_path, zigzag_bars(240),
+                          [{"id": "ema", "params": {"period": 20}},
+                           {"id": "macd", "params": {"fast": 12}}], name="stale")
+        assert [i["id"] for i in ctx["indicators"]] == ["ema"]
+        assert "macd" in ctx["status"].text
+        saved = json.loads((tmp_path / "stale" / "indicators.json").read_text())
+        assert [i["id"] for i in saved] == ["ema", "macd"]   # load writes nothing
+
+    def test_an_out_of_range_period_in_the_file_is_skipped_with_a_note(self, tmp_path, app):
+        ctx = self._fresh(app, tmp_path, zigzag_bars(240),
+                          [{"id": "ema", "params": {"period": 99999}}], name="range")
+        assert ctx["indicators"] == [] and "period" in ctx["status"].text
+
+    def test_the_same_decisions_give_the_same_trades_with_indicators_on(self, tmp_path, app):
+        """The spec's central promise, as data: overlays are reading aids. Two independent apps,
+        the same bars, the same decisions, indicators on one side and off the other."""
+        bars = zigzag_bars(240)
+        settings = [{"id": "ema", "params": {"period": 20}},
+                    {"id": "ema", "params": {"period": 200}},
+                    {"id": "rsi", "params": {"period": 14}}]
+        runs = {}
+        for name, cfg in (("plain", []), ("shown", settings)):
+            ctx = self._fresh(app, tmp_path, bars, cfg, name=name)
+            runs[name] = self._play(app, ctx).drop(columns=["session_id"])
+        assert runs["plain"].shape[0] >= 1                    # the sequence really did trade
+        assert runs["plain"].equals(runs["shown"])
+
+    def test_touching_an_indicator_writes_no_trade_data(self, tmp_path, app):
+        ctx = self._fresh(app, tmp_path, zigzag_bars(240), [], name="clean")
+        _start_step(app, ctx, "2025-03-03 08:00")
+        app._call(ctx, lambda s: s.decide("long"))
+        before = (Path(ctx["trades_path"]).read_bytes(), Path(ctx["session_path"]).read_bytes())
+        _add(app, ctx, "EMA", period=20)
+        ctx["indicators"][0]["inputs"]["period"].value = "30"
+        app._retune(ctx, ctx["indicators"][0])
+        app._remove_indicator(ctx, ctx["indicators"][0])
+        assert before == (Path(ctx["trades_path"]).read_bytes(),
+                          Path(ctx["session_path"]).read_bytes())

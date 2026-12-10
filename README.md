@@ -10,6 +10,10 @@ mode: press on a level, drag it up or down, release to save. **Delete line** mod
 level to remove it. **Random week** jumps to a week not yet shown; every eligible Mon-Fri
 week appears once before the rotation reshuffles.
 
+Candles are plotted one bar apart rather than one clock tick apart, so the overnight break and
+the weekend take up no space. Axis labels follow the window you are looking at — day names
+across a week, hour names once you zoom into a day.
+
 Every change is written immediately to `annotations/drawn_levels.csv`
 (`week_start, week_end, price, created_at`), one row per level, scoped to the week it was
 drawn in. The CSV is the source of truth: reloading the page restores whatever it holds.
@@ -49,6 +53,18 @@ open on its own, go to that address. To serve without launching a browser, drop 
 Win rate and supporting stats (trades, win rate, net bps, profit factor, avg win/loss,
 max drawdown, USD/lot) update live from your closed trades; profit factor shows `—` whenever
 there are no losing trades to divide by.
+
+### Continuous bars
+
+About a third of the clock span in this data holds no bar at all — the market closes for an
+hour each day and for the weekend. The chart therefore plots candles one *bar* apart, so
+Friday's last bar sits directly against Monday's first and the daily break costs the same
+width as any other bar. Labels adapt to the window: day names when several sessions are
+visible, hour names across a day or two, a fixed stride when zoomed into one hour; a session
+too short to name (the couple of Saturday bars) is skipped rather than printed over Monday.
+The trade-off is that equal distance along the axis now means equal bar count, not equal time
+— a 5m view and a 1h view of the same width cover very different amounts of clock time. Prices
+and fills are unaffected: trades, levels and hover text all still carry real timestamps.
 
 ### Files and resuming
 

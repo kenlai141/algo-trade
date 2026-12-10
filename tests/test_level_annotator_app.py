@@ -285,6 +285,59 @@ class TestRandomWeekButton:
         assert ctx["fig"].y_range.end == pytest.approx(ctx["hi"] + yspan * app.Y_PAD)
 
 
+class TestBarIndexAxis:
+    """The week is drawn at bar positions, so the ~23h gaps between the fixture's trading
+    days take no more room than any other bar, while the axis still reads as real time.
+    """
+
+    @staticmethod
+    def week(ctx):
+        return ctx["bars"].loc[ctx["week_start"]:ctx["week_end"]]
+
+    def test_the_week_is_drawn_one_unit_apart(self, ctx):
+        n = len(ctx["bar_src"].data["open"])
+        assert list(np.asarray(ctx["bar_src"].data["left"])) == list(range(n))
+        assert ctx["x0"] == 0 and ctx["x1"] == n
+        assert len(set(self.week(ctx).index.normalize())) > 1     # the frame has day gaps
+
+    def test_the_fitted_view_is_in_the_same_units_as_the_chart(self, ctx, app):
+        xr = ctx["fig"].x_range
+        span = xr.end - xr.start
+        assert span == pytest.approx((ctx["x1"] - ctx["x0"]) * (1 + 2 * app.X_PAD), rel=0.02)
+
+    def test_the_axis_is_labelled_with_the_real_time_of_each_tick(self, ctx):
+        week = self.week(ctx)
+        ax = ctx["fig"].xaxis[0]
+        labels = ax.major_label_overrides
+        assert 0 < len(ax.ticker.ticks) <= 12
+        assert set(ax.ticker.ticks) <= set(range(len(week)))
+        for t in ax.ticker.ticks:
+            ts = week.index[t]
+            assert labels[t] in (ts.strftime("%H:%M"), ts.strftime("%a %d/%m %H:%M"),
+                                 ts.strftime("%a %d/%m"))
+
+    def test_the_labels_have_room_to_breathe(self, ctx, app):
+        """A week is 1,400 bars across 1,180 pixels, so the room one label needs is a
+        fraction of a bar: without the gap the app works out from the plot width, five day
+        names print over each other at the left edge."""
+        ax = ctx["fig"].xaxis[0]
+        xr = ctx["fig"].x_range
+        n = len(self.week(ctx))
+        hi, lo = min(int(np.ceil(xr.end)), n), max(int(np.floor(xr.start)), 0)
+        gap = app.min_label_gap(hi - lo, ctx["fig"].width)
+        ticks = sorted(ax.ticker.ticks)
+        assert all(b - a >= gap for a, b in zip(ticks, ticks[1:]))
+        assert ax.major_label_orientation in (0, "horizontal")
+
+    def test_levels_still_record_the_real_week(self, ctx, app):
+        """Positions are a display choice: the saved row must stay in timestamps, or every
+        later study reading drawn_levels.csv would lose the week it belongs to."""
+        click(ctx, app, 101.0, "add")
+        rows = an.levels_for_week(ctx["levels_path"], ctx["week_start"])
+        assert rows["week_start"].iloc[0] == pd.Timestamp(ctx["week_start"])
+        assert rows["week_end"].iloc[0] == pd.Timestamp(ctx["week_end"])
+
+
 class TestStartupErrors:
     def test_a_damaged_levels_file_stops_the_app_from_starting(self, tmp_path, app, synth_week):
         bars = pd.concat([synth_week("2025-03-03"), synth_week("2025-03-10")])

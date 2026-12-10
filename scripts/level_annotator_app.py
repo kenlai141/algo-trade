@@ -21,7 +21,7 @@ from bokeh.events import Pan, PanEnd, PanStart, Tap
 from bokeh.io import curdoc
 from bokeh.layouts import column, row
 from bokeh.models import (BoxZoomTool, Button, ColumnDataSource, DataRange1d, Div,
-                          HoverTool, Label, PanTool, ResetTool, WheelZoomTool)
+                          FixedTicker, HoverTool, Label, PanTool, ResetTool, WheelZoomTool)
 from bokeh.plotting import figure
 
 from alpharesearch import config
@@ -29,9 +29,8 @@ from alpharesearch.annotation import (append_level, delete_level, enumerate_week
                                       levels_for_week, next_week, update_level,
                                       validate_price)
 from alpharesearch.data import load_bars
-from alpharesearch.charting import candle_data, UP, DOWN
+from alpharesearch.charting import bar_ticks, candle_data, min_label_gap, UP, DOWN
 
-BAR = pd.Timedelta(minutes=5)
 LINE_COLOR = "#e8b339"
 NAN = float("nan")
 POOL_MIN = 12             # pre-made line renderers, so drawing a level feels instant
@@ -46,14 +45,21 @@ X_PAD, Y_PAD = 0.01, 0.05   # margin kept around a week, as a fraction of its ow
 
 
 def build_app(bars, weeks, levels_path, queue_path, rng=None):
-    """Create the document contents and return (layout, ctx)."""
+    """Create the document contents and return (layout, ctx).
+
+    Bars are laid out one unit apart, so the ~19 hours between trading days and the weekend
+    take no room: a week is 1,400 candles wide rather than 1,400 candles plus a third of
+    empty canvas. The axis therefore counts bars, and `_label_axis` names each tick with the
+    clock time of the bar it landed on.
+    """
     rng = np.random.default_rng() if rng is None else rng
-    fig = figure(x_axis_type="datetime",
-                 x_range=DataRange1d(range_padding=X_PAD),
+    fig = figure(x_range=DataRange1d(range_padding=X_PAD),
                  y_range=DataRange1d(range_padding=Y_PAD),
                  width=1180, height=620,
                  tools=[PanTool(), WheelZoomTool(), BoxZoomTool(), ResetTool()],
                  output_backend="webgl")          # ~1,400 candles per week
+    fig.xaxis[0].ticker = FixedTicker(ticks=[])
+    fig.xaxis[0].major_label_overrides = {}
     # Look the tools up by type rather than unpacking fig.tools: figure() may expand or
     # reorder the list it is handed.
     pan = next(t for t in fig.tools if isinstance(t, PanTool))
@@ -61,11 +67,11 @@ def build_app(bars, weeks, levels_path, queue_path, rng=None):
     box = next(t for t in fig.tools if isinstance(t, BoxZoomTool))
     reset = next(t for t in fig.tools if isinstance(t, ResetTool))
 
-    bar_src = ColumnDataSource(data=candle_data(bars.iloc[:0]))
+    bar_src = ColumnDataSource(data=candle_data(bars.iloc[:0], pos=np.arange(0)))
     bodies = fig.quad(left="left", right="right", top="top", bottom="bottom",
                       fill_color="color", line_color="color", source=bar_src,
                       name="bodies")
-    fig.segment(x0="left", y0="lo", x1="right", y1="hi", line_color="color",
+    fig.segment(x0="center", y0="lo", x1="center", y1="hi", line_color="color",
                 source=bar_src, name="wicks")
     fig.add_tools(HoverTool(renderers=[bodies], mode="vline", tooltips=[
         ("time", "@stamp"), ("open", "@open{0.000}"), ("high", "@high{0.000}"),
@@ -84,7 +90,7 @@ def build_app(bars, weeks, levels_path, queue_path, rng=None):
            "line_srcs": [], "line_renderers": [], "labels": [], "prices": [],
            "tools": {"pan": pan, "wheel": wheel, "box": box, "reset": reset},
            "mode": "add", "syncing": False, "grabbed": None, "monday": None,
-           "week_start": None, "week_end": None, "x0": None, "x1": None,
+           "week_start": None, "week_end": None, "week_index": None, "x0": None, "x1": None,
            "lo": NAN, "hi": NAN}
 
     for _ in range(POOL_MIN):
@@ -107,6 +113,9 @@ def build_app(bars, weeks, levels_path, queue_path, rng=None):
     fig.on_event(PanStart, lambda ev: _on_pan(ctx, "start", ev))
     fig.on_event(Pan, lambda ev: _on_pan(ctx, "move", ev))
     fig.on_event(PanEnd, lambda ev: _on_pan(ctx, "end", ev))
+    # Zooming or panning changes which bars are on screen, and with them the labels.
+    ctx["fig"].x_range.on_change("start", lambda attr, old, new: _label_axis(ctx))
+    ctx["fig"].x_range.on_change("end", lambda attr, old, new: _label_axis(ctx))
     ctx["title"], ctx["info"], ctx["status"] = title, info, status
     ctx["mode_buttons"] = buttons
     ctx["random_button"] = rnd
@@ -282,6 +291,29 @@ def _on_tap(ctx, evt):
     _sync(ctx)
 
 
+def _label_axis(ctx):
+    """Name every axis tick with the time of the bar it sits on, for the slice in view.
+
+    A bar-index axis has no clock of its own to print, and the ticks have to follow a zoom:
+    five day labels picked for a whole week would crowd into a two-hour window, and a week
+    seen through that same window would show nothing at all.
+    """
+    idx, xr = ctx["week_index"], ctx["fig"].x_range
+    if idx is None or xr.start is None or xr.end is None:
+        return
+    if not (np.isfinite(xr.start) and np.isfinite(xr.end)):
+        return
+    lo = max(int(np.floor(xr.start)), 0)
+    hi = min(int(np.ceil(xr.end)), len(idx))
+    if hi <= lo:
+        return
+    ticks, labels = bar_ticks(idx[lo:hi], start=lo,
+                              min_gap=min_label_gap(hi - lo, ctx["fig"].width))
+    ax = ctx["fig"].xaxis[0]
+    ax.ticker.ticks = ticks
+    ax.major_label_overrides = labels
+
+
 def _fit_view(ctx):
     """Frame the loaded week, with a margin, by naming the range outright.
 
@@ -307,10 +339,12 @@ def _load_week(ctx, monday):
         raise RuntimeError(f"week of {monday:%Y-%m-%d} has no bars")
     ctx["monday"] = monday
     ctx["week_start"], ctx["week_end"] = week.index.min(), week.index.max()
-    ctx["x0"], ctx["x1"] = week.index.min(), week.index.max() + BAR
+    ctx["week_index"] = week.index
+    ctx["x0"], ctx["x1"] = 0, len(week)      # bar positions: the week is `len(week)` units wide
     ctx["lo"], ctx["hi"] = float(week["low"].min()), float(week["high"].max())
-    ctx["bar_src"].data = candle_data(week)
+    ctx["bar_src"].data = candle_data(week, pos=np.arange(len(week)))
     _fit_view(ctx)                             # drop any zoom from the previous week
+    _label_axis(ctx)
     ctx["title"].text = (f"<h3 style='margin:0'>Week of {monday:%Y-%m-%d}</h3>"
                          f"<span style='color:#777'>{len(week)} M5 bars "
                          f"&nbsp;&middot;&nbsp; {week.index.min():%a %H:%M} &rarr; "

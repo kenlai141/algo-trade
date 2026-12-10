@@ -54,9 +54,9 @@ and the trade record and statistics reuse the exact conventions of
 
 ```
 alpharesearch/manual_backtest.py    pure logic: state machine, fills, stats, CSV store — no Bokeh
-alpharesearch/charting.py           candle_data(): the shared OHLC->glyph-dict helper (extracted)
+alpharesearch/charting.py           candle_data() + bar_ticks(): shared OHLC->glyph and axis-label helpers
 scripts/manual_backtest_app.py      Bokeh document + controls only
-scripts/level_annotator_app.py      edits: import candle_data/UP/DOWN from alpharesearch.charting
+scripts/level_annotator_app.py      edits: import candle_data/UP/DOWN from alpharesearch.charting; same bar-position axis
 alpharesearch/config.py             MANUAL_* paths, cost/timeframe constants
 tests/test_manual_backtest.py       TDD suite for the pure module
 tests/test_manual_backtest_app.py   app smoke tests (import-by-path harness)
@@ -192,8 +192,9 @@ limitation, use one tab.
 
 ## 8. UI and interaction
 
-Bokeh `figure`, x_axis_type `datetime`, WebGL backend, sized like the annotator
-(~1180 × 620). Rendered content is always limited to bars `0 .. cursor`.
+Bokeh `figure`, WebGL backend, sized like the annotator (~1180 × 620). The x axis is a
+**bar position**, not a clock (see "Continuous bars" below). Rendered content is always
+limited to bars `0 .. cursor`.
 
 Candles reuse `charting.candle_data`. Drawn on top, only for revealed bars:
 - a **cursor rule** (`Span`, vertical) marking the bar the user is standing on;
@@ -245,6 +246,41 @@ the chart opens framed on the run-up to the start and the rest of the warm-up is
 away; the number of bars in view is the same immediately before and after the start, which
 is why the first `Step` does not jump.
 
+**Continuous bars (bar-position x axis).** The market stands still at night and on the
+weekend, and on a datetime axis that stillness is paid for in pixels: across this data 32 %
+of the wall-clock span between the first and last bar holds no bar at all (132,671 M5 bars
+in 196,115 five-minute slots). A weekend is a 50-hour hole; the daily break is a 1-hour one.
+Both apps therefore plot bars one unit apart at their absolute position — `warm_i .. cursor`
+in the replay, `0 .. len(week)-1` in the annotator — so Friday's last bar and Monday's first
+bar sit side by side and the daily break costs the same single unit as any other bar. Real
+timestamps are not lost: they stay in the hover text, in `trades.csv`/`drawn_levels.csv`, and
+in the axis labels.
+
+The cost is worth stating plainly: **equal distance along the axis now means equal bar count,
+not equal time.** A 1h chart and a 5m chart zoomed to the same number of bars put the same
+amount of trading under the cursor while covering very many more hours, and a period that
+never traded is compressed rather than blank. Anything that measures *duration on screen* — a
+session band, a time ruler, a "how long did that range last" glance — has to count bars and
+map back through the index instead of subtracting positions.
+
+Labels come from `charting.bar_ticks(index, start=..., min_gap=...)`, a pure, Bokeh-free
+function over the visible slice of the `DatetimeIndex` that adapts to what that slice spans:
+three or more sessions wide names the days (`Fri 28/02`), a day or two names the hours
+(`08:00`, carrying the date at each day's open), and a zoom into one hour falls back to a
+fixed stride. `min_gap` is the same window expressed in bars — the app computes it with
+`min_label_gap(n_bars, fig.width)` from `LABEL_PX = 96`, the width of the longest label the
+function prints — and it does four jobs: drop a session too short to name (the two-bar
+Saturday stub that otherwise prints on top of Monday's open), space the survivors at least
+`min_gap` apart, trim a label that would hang off either edge, and guarantee that at least
+one label survives however wide the window is. Ticks reach Bokeh as a `FixedTicker` plus
+`Axis.major_label_overrides`, a plain `{position: text}` dict — Bokeh 3.10 has no
+`major_label_formatter`, so no CustomJS is involved. `_label_axis` runs on start, after every
+`step`, and on `x_range.on_change("start"/"end")`, so a manual zoom or pan relabels; those
+callbacks only *read* the range and write tick lists, so they cannot fight the hand-assigned
+ranges above. Wicks move with the axis: `candle_data` supplies a `center` and both apps draw
+`segment(x0="center", x1="center")`, because the old `left`-to-`right` segment was a diagonal
+that only looked acceptable when the bars were wide.
+
 ## 9. Failure handling summary
 
 - Start time unparseable or outside the data → status message, session not started.
@@ -288,6 +324,14 @@ built from `conftest.synth_week_bars` (values pinned so fills are exact):
   temp files; absent loads empty; malformed raises with path + line.
 - session.json save→load round trip restores cursor, open trade, cost, and ended flag.
 
+`tests/test_charting.py` (pure, no Bokeh) pins the shared geometry: `candle_data` in both
+layouts — clock times when `pos` is `None`, one unit apart when it is given — with the
+`center` column the wicks hang from, and `bar_ticks`/`min_label_gap` over hand-built indices:
+day names when three or more sessions are visible, hour names for a day or two, a stride when
+zoomed into one hour, a stub session yielding its label to the session behind it, a label that
+would hang off the edge being dropped, spacing never below `min_gap`, never zero labels, and
+`LABEL_PX` correctly converted from pixels to bars.
+
 `tests/test_manual_backtest_app.py` (Bokeh, mirroring `test_level_annotator_app.py`'s
 import-by-path harness):
 - `build_app` produces the candle renderers, the cursor rule, the entry/exit marker sources,
@@ -298,9 +342,19 @@ import-by-path harness):
   spans `MANUAL_LOOKBACK_BARS` rather than the whole drawn range.
 - importing the module does not read the 6 MB CSV (the `curdoc().session_context is None`
   guard), so the test suite stays fast.
+- the bar-position axis: candles drawn at `warm_i .. cursor` exactly one unit apart, the
+  cursor rule on `cursor + 0.5`, the fitted `x_range` measured in bars, every tick a position
+  that is actually drawn and labelled with that bar's own timestamp, a `step` and a zoom both
+  relabelling, markers and trade lines placed by position (a hand-edited CSV timestamp cannot
+  raise), and labels spaced at least `min_label_gap` apart with the text left horizontal.
+- the annotator's `TestBarIndexAxis` adds that the week is drawn across `[0, n]`, that its
+  labels name real bars, and — the pin against the one place the new axis could quietly lose
+  information — that `drawn_levels.csv` still stores real `week_start`/`week_end` timestamps.
 
 Manual sign-off (not automated): drag-free clicking feel, WebGL legibility over a full
-session, and the equity curve are checked by hand in the browser.
+session, and the equity curve are checked by hand in the browser. The axis is checked there
+too, with screenshots at 1h over a weekend and at 5m across the daily break, because "the
+bars are contiguous" is a claim about pixels that no unit test can make on its own.
 
 ## 11. Config additions
 

@@ -16,36 +16,40 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import pandas as pd
+import numpy as np
 from bokeh.io import curdoc
 from bokeh.layouts import column, row
 from bokeh.models import (Button, ColumnDataSource, DataRange1d, Div, HoverTool,
-                          Select, Span, TextInput)
+                          FixedTicker, Select, Span, TextInput)
 from bokeh.plotting import figure
 
 from alpharesearch import config
-from alpharesearch.charting import candle_data, UP, DOWN
+from alpharesearch.charting import bar_ticks, candle_data, min_label_gap, UP, DOWN
 from alpharesearch.data import load_bars
 from alpharesearch.manual_backtest import (MalformedTradesError, ReplaySession,
                                            load_session, load_trades,
                                            replace_session_trades, save_session)
 
-BAR = pd.Timedelta(minutes=5)
 TRADE_COLOR = "#e8b339"
 EXIT_COLOR = "#555555"
 X_PAD, Y_PAD = 0.02, 0.06
 
 
 def build_app(bars, trades_path, session_path):
-    """Create the document contents. Returns (layout, ctx); the tests poke ctx."""
-    fig = figure(x_axis_type="datetime",
-                 x_range=DataRange1d(range_padding=X_PAD),
+    """Create the document contents. Returns (layout, ctx); the tests poke ctx.
+
+    The axis is in bar units, so it cannot print a clock time of its own: `FixedTicker`
+    holds the ticks `_fit` picks and `major_label_overrides` says what each one is called.
+    """
+    fig = figure(x_range=DataRange1d(range_padding=X_PAD),
                  y_range=DataRange1d(range_padding=Y_PAD),
                  width=1180, height=560, output_backend="webgl")
-    bar_src = ColumnDataSource(data=candle_data(bars.iloc[:0]))
+    fig.xaxis[0].ticker = FixedTicker(ticks=[])
+    fig.xaxis[0].major_label_overrides = {}
+    bar_src = ColumnDataSource(data=candle_data(bars.iloc[:0], pos=np.arange(0)))
     bodies = fig.quad(left="left", right="right", top="top", bottom="bottom",
                       fill_color="color", line_color="color", source=bar_src, name="bodies")
-    fig.segment(x0="left", y0="lo", x1="right", y1="hi", line_color="color",
+    fig.segment(x0="center", y0="lo", x1="center", y1="hi", line_color="color",
                 source=bar_src, name="wicks")
     fig.add_tools(HoverTool(renderers=[bodies], mode="vline", tooltips=[
         ("time", "@stamp"), ("open", "@open{0.000}"), ("high", "@high{0.000}"),
@@ -96,6 +100,9 @@ def build_app(bars, trades_path, session_path):
         ctx["buttons"][name].on_click(lambda ev, a=name: _call(ctx, lambda s: s.decide(a)))
     undo_btn.on_click(lambda ev: _call(ctx, lambda s: s.undo()))
     stop_btn.on_click(lambda ev: _call(ctx, lambda s: s.stop("session_end")))
+    # Zooming or panning by hand changes which bars are on screen, and with them the labels.
+    fig.x_range.on_change("start", lambda attr, old, new: _label_axis(ctx))
+    fig.x_range.on_change("end", lambda attr, old, new: _label_axis(ctx))
 
     layout = column(title,
                     row(start_in, tf_sel, cost_in, load_btn),
@@ -158,16 +165,47 @@ def _persist(ctx):
         _note(ctx, f"not saved - {exc}")   # keep replaying; never overwrite a damaged file
 
 
-def _fit(ctx, vis):
-    n = min(config.MANUAL_LOOKBACK_BARS, len(vis))
-    win = vis.iloc[-n:]
-    x0, x1 = win.index[0], win.index[-1] + BAR
-    pad = (x1 - x0) * X_PAD if x1 > x0 else BAR
+def _label_axis(ctx):
+    """Name every axis tick with the time of the bar it sits on, for the slice in view.
+
+    A bar-index axis has no clock of its own to print, and the ticks have to follow a zoom:
+    labels picked for the fitted window would crowd together once the user pans into the
+    warm-up, and a window narrower than they were picked for would show none at all.
+    """
+    s, xr = ctx["session"], ctx["fig"].x_range
+    if s is None or xr.start is None or xr.end is None:
+        return
+    if not (np.isfinite(xr.start) and np.isfinite(xr.end)):
+        return
+    lo = max(int(np.floor(xr.start)), s.warm_i)
+    hi = min(int(np.ceil(xr.end)), s.cursor + 1)
+    if hi <= lo:
+        return
+    ticks, labels = bar_ticks(s.bars.index[lo:hi], start=lo,
+                              min_gap=min_label_gap(hi - lo, ctx["fig"].width))
+    ax = ctx["fig"].xaxis[0]
+    ax.ticker.ticks = ticks
+    ax.major_label_overrides = labels
+
+
+def _fit(ctx, s):
+    """Frame the last `MANUAL_LOOKBACK_BARS` of what is drawn, so the newest bar sits at the
+    right edge. The warm-up beyond it stays on screen, reachable by panning left."""
+    n = min(config.MANUAL_LOOKBACK_BARS, len(s.plotted))
+    p1 = s.cursor + 1                    # right edge of the newest bar
+    p0 = p1 - n                          # `n` bars wide, one unit each
     xr, yr = ctx["fig"].x_range, ctx["fig"].y_range
-    xr.start, xr.end = x0 - pad, x1 + pad
+    xr.start, xr.end = p0 - n * X_PAD, p1 + n * X_PAD
+    win = s.plotted.iloc[-n:]
     ylo, yhi = float(win["low"].min()), float(win["high"].max())
     ypad = max((yhi - ylo) * Y_PAD, 1e-6)
     yr.start, yr.end = ylo - ypad, yhi + ypad
+    _label_axis(ctx)
+
+
+def _pos(s, ts):
+    """Centre of the bar at `ts`, in the axis's bar units. Trades only carry timestamps."""
+    return float(s.bars.index.searchsorted(ts)) + 0.5
 
 
 def _markers(ctx, s):
@@ -175,18 +213,18 @@ def _markers(ctx, s):
     x0s, x1s, y0s, y1s, sc = [], [], [], [], []
     for t in s.trades:
         up = t["side"] > 0
-        xs += [t["entry_ts"], t["exit_ts"]]
+        xs += [_pos(s, t["entry_ts"]), _pos(s, t["exit_ts"])]
         ys += [t["entry_px"], t["exit_px"]]
         mk += ["triangle" if up else "inverted_triangle", "cross"]
         cols += [UP if up else DOWN, EXIT_COLOR]
-        x0s.append(t["entry_ts"]); x1s.append(t["exit_ts"])
+        x0s.append(_pos(s, t["entry_ts"])); x1s.append(_pos(s, t["exit_ts"]))
         y0s.append(t["entry_px"]); y1s.append(t["exit_px"])
         sc.append(UP if up else DOWN)
     if s.open is not None:
         up = s.open["side"] > 0
-        xs.append(s.open["entry_ts"]); ys.append(s.open["entry_px"])
+        xs.append(_pos(s, s.open["entry_ts"])); ys.append(s.open["entry_px"])
         mk.append("triangle" if up else "inverted_triangle"); cols.append(UP if up else DOWN)
-        x0s.append(s.open["entry_ts"]); x1s.append(s.bars.index[s.cursor])
+        x0s.append(_pos(s, s.open["entry_ts"])); x1s.append(float(s.cursor) + 0.5)
         y0s.append(s.open["entry_px"]); y1s.append(s.close); sc.append(TRADE_COLOR)
     ctx["marker_src"].data = {"x": xs, "y": ys, "marker": mk, "color": cols}
     ctx["seg_src"].data = {"x0": x0s, "x1": x1s, "y0": y0s, "y1": y1s, "color": sc}
@@ -195,21 +233,21 @@ def _markers(ctx, s):
 def _render(ctx):
     s = ctx["session"]
     if s is None:
-        ctx["bar_src"].data = candle_data(ctx["bars"].iloc[:0])
+        ctx["bar_src"].data = candle_data(ctx["bars"].iloc[:0], pos=np.arange(0))
         ctx["cursor"].visible = False
         for div in (ctx["bar_div"], ctx["pos_div"], ctx["stats_div"]):
             div.text = ""
         return
     vis = s.plotted        # drawn range: the warm-up before the start, plus every revealed bar
-    ctx["bar_src"].data = candle_data(vis)
-    ctx["cursor"].location = s.bars.index[s.cursor] + BAR / 2
+    ctx["bar_src"].data = candle_data(vis, pos=np.arange(s.warm_i, s.cursor + 1))
+    ctx["cursor"].location = s.cursor + 0.5
     ctx["cursor"].visible = True
     _markers(ctx, s)
     run, ts, cum = 0.0, [], []
     for t in s.trades:
         run += t["ret_net"]; ts.append(t["exit_ts"]); cum.append(run)
     ctx["eq_src"].data = {"t": ts, "equity": cum}
-    _fit(ctx, vis)
+    _fit(ctx, s)
     b = s.bars.iloc[s.cursor]
     ctx["bar_div"].text = (f"<b>Bar</b><br>{s.bars.index[s.cursor]:%Y-%m-%d %H:%M}<br>"
                            f"O {b['open']:.3f} H {b['high']:.3f} "

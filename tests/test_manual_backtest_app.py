@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 from bokeh.document import Document
@@ -102,7 +103,7 @@ class TestStartAndReplay:
         assert len(ctx["bar_src"].data["open"]) == len(s.plotted) \
             == config.MANUAL_WARMUP_BARS + len(s.visible)
         xr = ctx["fig"].x_range
-        bars_in_view = (xr.end - xr.start) / pd.Timedelta(minutes=5)
+        bars_in_view = xr.end - xr.start
         assert config.MANUAL_LOOKBACK_BARS < bars_in_view <= config.MANUAL_LOOKBACK_BARS * 1.05
 
     def test_a_round_trip_draws_two_markers_and_persists_a_trade(self, ctx, app):
@@ -125,3 +126,81 @@ class TestStartAndReplay:
         app._call(ctx, lambda s: s.decide("flat"))           # a winner (rising close)
         assert "win" in ctx["stats_div"].text
         assert "100.0%" in ctx["stats_div"].text
+
+
+class TestBarIndexAxis:
+    """The chart is drawn at bar positions, so non-trading time takes no space.
+
+    The fixture is 5 days x 48 bars with a ~20h gap between days, which is exactly the
+    dead time a datetime axis spends pixels on.
+    """
+
+    @staticmethod
+    def _live(ctx, app, start="2025-03-04 01:00"):
+        ctx["start_in"].value = start
+        app._start(ctx)
+        return ctx["session"]
+
+    def test_candles_are_one_unit_apart_across_the_day_gaps(self, ctx, app):
+        s = self._live(ctx, app)
+        left = np.asarray(ctx["bar_src"].data["left"])
+        assert list(left) == list(range(s.warm_i, s.cursor + 1))
+        assert int(np.diff(left).max()) == 1        # a 20h overnight gap costs one bar
+        assert len(set(s.bars.index.normalize())) > 1   # the frame really does have gaps
+
+    def test_the_cursor_rule_sits_on_the_cursor_bar(self, ctx, app):
+        s = self._live(ctx, app)
+        assert ctx["cursor"].location == s.cursor + 0.5
+
+    def test_x_range_is_numeric_and_frames_the_lookback(self, ctx, app):
+        s = self._live(ctx, app)
+        xr = ctx["fig"].x_range
+        assert isinstance(xr.start, (int, float)) and not isinstance(xr.start, pd.Timestamp)
+        # the window is the last LOOKBACK of what is drawn, plus the app's own padding
+        win = min(config.MANUAL_LOOKBACK_BARS, len(s.plotted))
+        assert xr.end - xr.start == pytest.approx(win * (1 + 2 * app.X_PAD), rel=0.02)
+
+    def test_the_axis_is_labelled_with_the_real_time_of_each_tick(self, ctx, app):
+        s = self._live(ctx, app)
+        ax = ctx["fig"].xaxis[0]
+        labels = ax.major_label_overrides
+        assert 0 < len(ax.ticker.ticks) <= 12
+        assert set(ax.ticker.ticks) <= set(range(s.warm_i, s.cursor + 1))
+        for t in ax.ticker.ticks:
+            ts = s.bars.index[t]
+            assert labels[t] in (ts.strftime("%H:%M"), ts.strftime("%a %d/%m %H:%M"),
+                                 ts.strftime("%a %d/%m"))
+
+    def test_a_step_relabels_the_axis_for_the_window_that_moved(self, ctx, app):
+        # ticks are chosen from the fitted window, so sliding one bar must move them with it
+        s = self._live(ctx, app)
+        before = list(ctx["fig"].xaxis[0].ticker.ticks)
+        app._call(ctx, lambda s: s.step(40))
+        assert list(ctx["fig"].xaxis[0].ticker.ticks) != before
+        assert max(ctx["fig"].xaxis[0].ticker.ticks) <= s.cursor
+
+    def test_the_labels_have_room_to_breathe(self, ctx, app):
+        """The app, not `bar_ticks`, decides how much room a label needs: only it knows the
+        plot width and the window, and passing neither is what made dates print over each
+        other in the browser. Rotated text was the same problem wearing a different face."""
+        s = self._live(ctx, app)
+        xr = ctx["fig"].x_range
+        ax = ctx["fig"].xaxis[0]
+        lo = max(int(np.floor(xr.start)), s.warm_i)
+        hi = min(int(np.ceil(xr.end)), s.cursor + 1)
+        gap = app.min_label_gap(hi - lo, ctx["fig"].width)
+        ticks = sorted(ax.ticker.ticks)
+        assert all(b - a >= gap for a, b in zip(ticks, ticks[1:]))
+        assert ax.major_label_orientation in (0, "horizontal")
+
+    def test_markers_and_the_open_trade_sit_on_their_bars(self, ctx, app):
+        s = self._live(ctx, app)
+        app._call(ctx, lambda s: s.decide("long"))
+        app._call(ctx, lambda s: s.step())
+        app._call(ctx, lambda s: s.step())
+        app._call(ctx, lambda s: s.decide("flat"))
+        entry_i, exit_i = s.trades[0]["entry_ts"], s.trades[0]["exit_ts"]
+        want = [int(s.bars.index.get_loc(entry_i)), int(s.bars.index.get_loc(exit_i))]
+        assert [int(v) for v in ctx["marker_src"].data["x"]] == want
+        assert [int(v) for v in ctx["seg_src"].data["x0"]] == [want[0]]
+        assert [int(v) for v in ctx["seg_src"].data["x1"]] == [want[1]]

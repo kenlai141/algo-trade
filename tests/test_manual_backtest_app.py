@@ -5,9 +5,10 @@ import numpy as np
 import pandas as pd
 import pytest
 from bokeh.document import Document
+from bokeh.models import DataRange1d
 
 from alpharesearch import config
-from tests.conftest import synth_week_bars
+from tests.conftest import synth_week_bars, zigzag_bars
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,6 +31,39 @@ def ctx(tmp_path, app):
                    indicators_path=tmp_path / "indicators.json")
     out["doc"] = doc
     return out
+
+
+@pytest.fixture
+def zig_ctx(tmp_path, app):
+    """Bars that fall as well as rise.
+
+    `synth_week_bars` is strictly rising, and Wilder RSI over a series with no down bars is
+    NaN everywhere, so a pane test built on it would assert against an empty line.
+    """
+    doc = Document()
+    out = app.init(doc, bars=zigzag_bars(240), trades_path=tmp_path / "trades.csv",
+                   session_path=tmp_path / "session.json",
+                   indicators_path=tmp_path / "indicators.json")
+    out["doc"] = doc
+    return out
+
+
+def _add(app, ctx, label, **params):
+    """Choose an indicator, type its parameters, press Add."""
+    ctx["ind_sel"].value = label
+    app._sync_ind_param_inputs(ctx)
+    for name, value in params.items():
+        ctx["ind_inputs"][name].value = str(value)
+    app._add_indicator(ctx)
+
+
+def _start_step(app, ctx, start, steps=20):
+    """Start a session and reveal `steps` bars. (Task 5's class has its own `_live` for the
+    rising fixture; this one takes the start date because the pane tests need `zig_ctx`'s.)"""
+    ctx["start_in"].value = start
+    app._start(ctx)
+    app._call(ctx, lambda s: s.step(steps))
+    return ctx["session"]
 
 
 class TestBuild:
@@ -307,3 +341,76 @@ class TestIndicatorsOnChart:
         assert len(panes) == 1
         assert panes[0].x_range is ctx["fig"].x_range      # one pan moves both, no callback
         assert self._lines(ctx, app) == []                 # and it is not on the price chart
+
+
+class TestPaneGeometry:
+    """A pane is not just a second chart: it has to say what it measures and stay in step."""
+
+    def test_the_pane_prints_the_scale_the_indicator_declared(self, zig_ctx, app):
+        """30 and 70 only mean anything on a fixed 0-100 axis, whatever is in view."""
+        _start_step(app, zig_ctx, "2025-03-03 08:00")
+        _add(app, zig_ctx, "RSI", period=14)
+        pane = zig_ctx["pane_box"].children[0]
+        assert (pane.y_range.start, pane.y_range.end) == (0, 100)
+
+    def test_the_declared_reference_lines_are_drawn_on_the_pane(self, zig_ctx, app):
+        _start_step(app, zig_ctx, "2025-03-03 08:00")
+        _add(app, zig_ctx, "RSI", period=14)
+        pane = zig_ctx["pane_box"].children[0]
+        guides = [r for r in pane.renderers if getattr(r, "name", "") == "guide"]
+        assert sorted(g.location for g in guides) == [30, 70]
+        assert all(g.dimension == "width" for g in guides)   # horizontal
+
+    def test_the_pane_shows_no_time_axis_of_its_own(self, zig_ctx, app):
+        """Labels belong next to the candles. Repeating them per pane is what made the old
+        stack unreadable, and it is why `_label_axis` needs no pane-aware branch at all."""
+        s = _start_step(app, zig_ctx, "2025-03-03 08:00")
+        _add(app, zig_ctx, "RSI", period=14)
+        assert zig_ctx["pane_box"].children[0].xaxis[0].visible is False
+        assert zig_ctx["fig"].xaxis[0].ticker.ticks          # the price chart still labels itself
+
+    def test_the_price_chart_makes_room_for_each_pane_and_stops_at_the_floor(self, zig_ctx, app):
+        _start_step(app, zig_ctx, "2025-03-03 08:00")
+        assert zig_ctx["fig"].height == app.PRICE_H
+        _add(app, zig_ctx, "RSI", period=14)
+        assert zig_ctx["fig"].height == app.PRICE_H - app.PANE_H
+        for period in (7, 21, 5):
+            _add(app, zig_ctx, "RSI", period=period)
+        assert len(zig_ctx["pane_box"].children) == 4
+        assert zig_ctx["fig"].height == app.PRICE_MIN_H
+        assert all(p.height == app.PANE_H for p in zig_ctx["pane_box"].children)
+
+    def test_panes_stack_downward_in_the_order_of_the_list(self, zig_ctx, app):
+        _start_step(app, zig_ctx, "2025-03-03 08:00")
+        _add(app, zig_ctx, "RSI", period=14)
+        _add(app, zig_ctx, "EMA", period=20)
+        _add(app, zig_ctx, "RSI", period=7)
+        panes = list(zig_ctx["pane_box"].children)
+        assert panes == [zig_ctx["indicators"][0]["pane"], zig_ctx["indicators"][2]["pane"]]
+
+    def test_the_pane_line_lands_on_the_candles_and_carries_real_numbers(self, zig_ctx, app):
+        s = _start_step(app, zig_ctx, "2025-03-03 08:00")
+        _add(app, zig_ctx, "RSI", period=14)
+        data = zig_ctx["indicators"][0]["src"].data
+        assert list(data["x"]) == [i + 0.5 for i in range(s.warm_i, s.cursor + 1)]
+        assert np.isnan(data["rsi"][:14]).all()          # not warmed up, and shown as such
+        assert np.isfinite(data["rsi"][14:]).all()
+        assert (data["rsi"][14:] > 0).all() and (data["rsi"][14:] < 100).all()
+
+    def test_a_pane_without_a_declared_range_is_left_to_autoscale(self, zig_ctx, app):
+        """The app reads the field instead of hard-coding RSI's scale, so the next pane-type
+        indicator arrives without an app change."""
+        from alpharesearch import indicators as IND
+        IND.register(IND.Indicator(
+            id="_auto", label="AutoPane", kind="pane",
+            params=(IND.Param("period", "period", 5, 2, 100),),
+            compute=lambda bars, period: {"line": bars["close"] * 0},
+            series=("line",)))
+        try:
+            _start_step(app, zig_ctx, "2025-03-03 08:00")
+            _add(app, zig_ctx, "AutoPane", period=5)
+            pane = zig_ctx["pane_box"].children[-1]
+            assert isinstance(pane.y_range, DataRange1d)
+            assert [r for r in pane.renderers if getattr(r, "name", "") == "guide"] == []
+        finally:
+            IND.INDICATORS.pop("_auto", None)

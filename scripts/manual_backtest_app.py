@@ -20,7 +20,7 @@ import numpy as np
 from bokeh.io import curdoc
 from bokeh.layouts import column, row
 from bokeh.models import (Button, ColumnDataSource, DataRange1d, Div, HoverTool,
-                          FixedTicker, Select, Span, TextInput)
+                          FixedTicker, Range1d, Select, Span, TextInput)
 from bokeh.plotting import figure
 
 from alpharesearch import config, indicators as ind
@@ -266,12 +266,23 @@ def _overlay(ctx, spec, item, slot):
 def _pane(ctx, spec, item, slot):
     """A pane-type indicator gets its own figure, stacked under the price chart.
 
-    `x_range` is the price chart's object, not a copy: that is what keeps the panes and the
-    equity curve aligned to the candles through a pan or a zoom without a single callback to
-    keep them in step. Task 6 adds the declared vertical scale and the reference lines.
+    `x_range` is the price chart's object, not a copy, so a pan or a zoom moves the candles,
+    every pane and the equity curve together with no callback to keep them in step.
+
+    A declared `y_range` becomes a fixed `Range1d`: an oscillator read against whatever happens
+    to be in view is not the same measurement. `guides` are the levels that give that scale its
+    meaning, and they go under the line. The x axis is switched off because the price chart
+    already prints the time of every bar these panes are aligned to.
     """
-    pane = figure(x_range=ctx["fig"].x_range, y_range=DataRange1d(range_padding=Y_PAD),
+    y_range = (Range1d(*spec.y_range) if spec.y_range
+               else DataRange1d(range_padding=Y_PAD))
+    pane = figure(x_range=ctx["fig"].x_range, y_range=y_range,
                   width=1180, height=PANE_H, output_backend="webgl")
+    pane.xaxis[0].visible = False
+    for level in spec.guides:
+        pane.renderers.append(Span(dimension="width", location=float(level),
+                                   line_color="#888888", line_width=1,
+                                   line_dash="dashed", name="guide"))
     src = ColumnDataSource(data={"x": np.arange(0)})
     item["names"] = spec.series
     item["src"] = src
@@ -280,6 +291,13 @@ def _pane(ctx, spec, item, slot):
         pane.line(x="x", y=name, source=src, name="indicator",
                   line_color=ind.PALETTE[(slot + j) % len(ind.PALETTE)], line_width=1.6)
     return pane
+
+
+def _resize(ctx):
+    """Give each pane height out of the price chart, but never past the floor: a long stack
+    should make the page scroll, not turn the candles into a sliver."""
+    ctx["fig"].height = max(PRICE_MIN_H,
+                            PRICE_H - PANE_H * len(ctx["pane_box"].children))
 
 
 def _persist_indicators(ctx):
@@ -310,6 +328,7 @@ def _sync_indicators(ctx, persist=True):
             _overlay(ctx, spec, item, slot)
         else:
             ctx["pane_box"].children.append(_pane(ctx, spec, item, slot))
+    _resize(ctx)
     _draw_indicators(ctx)
     if persist:
         _persist_indicators(ctx)

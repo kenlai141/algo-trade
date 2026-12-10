@@ -203,7 +203,8 @@ Candles reuse `charting.candle_data`. Drawn on top, only for revealed bars:
 - a **trade line** (`segment`) joining each entry to its exit, so the taken trades are
   legible on the price axis;
 - an optional **equity curve**: a small second `figure` under the chart plotting cumulative
-  `ret_net` against each trade's exit time.
+  `ret_net` against the bar position of each exit. It shares the price chart's `x_range` object
+  and prints no x axis of its own, so it stays aligned with the candles through every pan.
 
 Controls, grouped by what they act on:
 
@@ -213,6 +214,11 @@ Controls, grouped by what they act on:
 - **Replay bar:** `Step ▶` (reveal next bar). Enabled whenever a session is live.
 - **Decision bar:** `Long`, `Short`, `Flat`, `Undo`, `Stop session`. The current position
   is shown as the active button. Disabled before a session starts and after it ends.
+- **Indicator bar:** an `Indicator` select, one parameter box per parameter of the chosen
+  indicator, `Add`; below it, one row per active instance (colour, name, its own boxes, `×`).
+  Overlay-type indicators draw on the price chart, pane-type indicators stack downward. What
+  they compute, what they cost and what they may never touch is specified in
+  `2026-12-10-chart-indicators-design.md`.
 
 Sidebar `Div` panels, refreshed after every action:
 - **Bar:** time, O/H/L/C of the revealed bar, and its close price.
@@ -365,10 +371,12 @@ MANUAL_SESSION_PATH       = str(ROOT / "manual_backtest" / "session.json") # git
 MANUAL_COST_DEFAULT       = COST_PER_SIDE          # $0.19 / oz / side (MGC)
 MANUAL_LOOKBACK_BARS      = 160                    # bars the fitted view holds (display only)
 MANUAL_WARMUP_BARS        = 300                    # bars of history drawn before the start
+MANUAL_INDICATORS_PATH    = str(ROOT / "manual_backtest" / "indicators.json") # git-ignored
 MANUAL_TIMEFRAMES         = {"5m": None, "15m": "15min", "1h": "1h", "1d": "1D"}
 ```
 
-`.gitignore` gains `manual_backtest/session.json`. `manual_backtest/trades.csv` is tracked
+`.gitignore` gains `manual_backtest/session.json` and `manual_backtest/indicators.json`.
+`manual_backtest/trades.csv` is tracked
 (started with a header row only), matching how `annotations/drawn_levels.csv` is handled.
 
 ## 12. Future (explicitly not now)

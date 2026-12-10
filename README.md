@@ -65,6 +65,30 @@ too short to name (the couple of Saturday bars) is skipped rather than printed o
 The trade-off is that equal distance along the axis now means equal bar count, not equal time
 — a 5m view and a 1h view of the same width cover very different amounts of clock time. Prices
 and fills are unaffected: trades, levels and hover text all still carry real timestamps.
+The equity curve below the chart was moved onto the same bar axis, so it lines up with the
+candles it describes instead of stretching across the hours nothing traded.
+
+### Indicators
+
+`Indicator [EMA ▾] period [200] + Add` draws an EMA of any window through the candle centres;
+`RSI` gets its own pane below the chart, pinned to 0-100 with dashed 30/70 lines so those levels
+mean the same thing at any zoom. Add as many as you like, the same indicator twice included -
+each instance keeps its own period, its own colour (taken from its place in the list) and its own
+row, where it can be retuned or dropped with `x`. The price chart gives up height per pane down
+to a floor, after which the page simply gets longer.
+
+Everything is recomputed live from the full history up to the cursor and nothing is stored, so an
+indicator can only ever use bars the replay has already revealed: a line cannot preview where price
+is going, and it cannot disagree with the data behind it. Panning and zooming recompute nothing -
+the panes and the equity curve share the price chart's axis object, so they move with it. The list
+you added is remembered in `manual_backtest/indicators.json` (git-ignored); the values are not.
+
+Indicators are reading aids. They cannot change a fill, a statistic or a row of `trades.csv`, and
+turning them off leaves the chart exactly as it was.
+
+To add another one, register it in `alpharesearch/indicators.py`: a `kind` of `"overlay"` or
+`"pane"`, its parameters, and a `compute` returning a dict of named series. Nothing in the app
+has to learn it exists - `tests/test_indicators.py::TestExtensible` is the proof.
 
 ### Files and resuming
 

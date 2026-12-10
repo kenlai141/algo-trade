@@ -313,3 +313,34 @@ class TestTradeStore:
         p.write_text("session_id,cost_per_side\ns1,0.19\n", encoding="utf-8")  # wrong schema
         with pytest.raises(mb.MalformedTradesError):
             mb.load_trades(p)
+
+
+class TestResume:
+    def test_save_then_restore_roundtrips_state(self, tmp_path):
+        s = mb.ReplaySession(_flat_bars([100, 101, 102, 103, 104]), "2025-03-03",
+                             cost_per_side=0.19)
+        s.decide("long")
+        s.step()
+        sp = tmp_path / "session.json"
+        mb.save_session(s, sp)
+        r = mb.load_session(sp)
+        assert r["session_id"] == s.session_id and r["cursor"] == 1
+        assert r["open"]["side"] == 1 and r["cost_per_side"] == pytest.approx(0.19)
+
+    def test_reconstruct_continues_the_session(self, tmp_path):
+        bars = _flat_bars([100, 101, 102, 103, 104])
+        s = mb.ReplaySession(bars, "2025-03-03", cost_per_side=0.0)
+        s.decide("long")
+        s.step()
+        state = {"session_id": s.session_id, "tf": s.tf, "cost_per_side": s.cost_per_side,
+                 "cursor": s.cursor, "open": s.open, "ended": s.ended}
+        r = mb.ReplaySession.restore(bars, state, trades=[])
+        assert r.cursor == 1 and r.position == "long" and r.open["entry_i"] == 0
+
+    def test_absent_session_file_is_none(self, tmp_path):
+        assert mb.load_session(tmp_path / "missing.json") is None
+
+    def test_corrupt_session_file_is_none_not_error(self, tmp_path):
+        p = tmp_path / "session.json"
+        p.write_text("{ this is not json", encoding="utf-8")
+        assert mb.load_session(p) is None

@@ -184,6 +184,26 @@ class ReplaySession:
             self.position = "flat"
         self.ended = True
 
+    # --------------------------------------------------------- resume (Task 9)
+    @classmethod
+    def restore(cls, bars, state, trades) -> "ReplaySession":
+        """Rebuild a session from a saved cursor/open state; no undo history is kept."""
+        obj = cls.__new__(cls)
+        obj.bars = resolve_timeframe(bars, state["tf"])
+        obj.tf = state["tf"]
+        obj.cost_per_side = float(state["cost_per_side"])
+        obj.session_id = state["session_id"]
+        obj.cursor = int(state["cursor"])
+        obj.start_i = int(state.get("start_i", state["cursor"]))
+        obj.start_ts = obj.bars.index[obj.start_i]
+        obj.open = dict(state["open"]) if state.get("open") else None
+        obj.position = ("flat" if obj.open is None
+                        else ("long" if obj.open["side"] > 0 else "short"))
+        obj.trades = list(trades)
+        obj._undo = []
+        obj.ended = bool(state["ended"])
+        return obj
+
 
 # --------------------------------------------------------- trades CSV store (Task 8)
 def _empty_trades() -> pd.DataFrame:
@@ -239,3 +259,30 @@ def replace_session_trades(path, session_id, trades) -> pd.DataFrame:
     out = out.sort_values(["session_id", "entry_ts"]).reset_index(drop=True)
     _write_trades(path, out)
     return out
+
+
+# --------------------------------------------------------- session resume state (Task 9)
+def save_session(session, path=config.MANUAL_SESSION_PATH) -> dict:
+    state = {"session_id": session.session_id, "tf": session.tf,
+             "cost_per_side": session.cost_per_side, "cursor": int(session.cursor),
+             "start_i": int(session.start_i),
+             "start_ts": pd.Timestamp(session.start_ts).isoformat(),
+             "open": session.open, "ended": bool(session.ended)}
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(json.dumps(state, indent=1, default=str), encoding="utf-8")
+    os.replace(tmp, p)
+    return state
+
+
+def load_session(path=config.MANUAL_SESSION_PATH):
+    """The resumable state, or None if absent/unreadable. A bad cursor file never blocks
+    starting a fresh session, so unlike the trades CSV this degrades silently."""
+    p = Path(path)
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None

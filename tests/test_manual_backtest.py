@@ -191,3 +191,53 @@ class TestSession:
         session.step()                              # @101
         assert session.floating() == pytest.approx(np.log(101.0 / 100.0))
         assert session.stats()["n_trades"] == 0     # still open -> not in stats
+
+
+class TestUndo:
+    def _s(self):
+        return mb.ReplaySession(_flat_bars([100, 101, 102, 103]), "2025-03-03",
+                                cost_per_side=0.0)
+
+    def test_undo_reopens_what_a_flat_closed(self):
+        s = self._s()
+        s.decide("long")
+        s.step()
+        s.decide("flat")                         # closed a trade
+        assert len(s.trades) == 1
+        s.undo()
+        assert s.trades == []
+        assert s.position == "long" and s.open["entry_i"] == 0
+
+    def test_undo_of_open_returns_to_flat(self):
+        s = self._s()
+        s.decide("long")
+        s.undo()
+        assert s.position == "flat" and s.open is None and s.trades == []
+
+    def test_undo_unwinds_a_flip(self):
+        s = self._s()
+        s.decide("short")
+        s.step()
+        s.decide("long")                         # flip closed the short, opened long
+        s.undo()
+        assert s.trades == []
+        assert s.position == "short" and s.open["entry_i"] == 0
+
+    def test_repeated_undo_to_start(self):
+        s = self._s()
+        s.decide("long")
+        s.undo()
+        s.undo()                                 # nothing left to undo
+        assert s.position == "flat" and s.open is None and s.trades == []
+
+    def test_undo_does_not_step_the_cursor(self):
+        s = self._s()
+        s.decide("long")
+        before = s.cursor
+        s.undo()
+        assert s.cursor == before
+
+    def test_noop_decision_leaves_nothing_to_undo(self):
+        s = self._s()
+        assert s.decide("flat") is False         # flat->flat not recorded
+        assert s.undo() is False                 # so undo has nothing

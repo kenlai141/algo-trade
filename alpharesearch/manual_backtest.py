@@ -164,3 +164,9 @@ class ReplaySession:
         self.position = snap["position"]
         self.open = dict(snap["open"]) if snap["open"] else None
         del self.trades[snap["n_trades"]:]
+
+    def undo(self) -> bool:
+        if not self._undo:
+            return False
+        self._restore(self._undo.pop())
+        return True

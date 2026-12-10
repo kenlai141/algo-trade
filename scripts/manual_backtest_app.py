@@ -68,9 +68,15 @@ def build_app(bars, trades_path, session_path, indicators_path):
     # One x_range object shared with the price chart: the curve, the panes and the candles pan
     # and zoom together with no callback. The y range stays its own, so the whole run's
     # high-water mark is still readable however tightly the price chart is zoomed.
-    eq = figure(x_range=fig.x_range, width=1180, height=170,
+    #
+    # No tools and no toolbar, because the shared range makes every gesture here a gesture on
+    # the price chart: a wheel over the curve would zoom the candles and a Reset would re-frame
+    # the session. Its x axis is hidden but keeps the price chart's ticker, so the grid lines
+    # fall on the labelled bars instead of round numbers of its own choosing.
+    eq = figure(x_range=fig.x_range, width=1180, height=170, tools=[], toolbar_location=None,
                 y_range=DataRange1d(range_padding=0.1), title="Trade equity (net, log)")
     eq.xaxis[0].visible = False
+    eq.xaxis[0].ticker = fig.xaxis[0].ticker
     eq_src = ColumnDataSource(data={"x": [], "equity": []})
     eq.line("x", "equity", source=eq_src, line_color="#5b8def", line_width=2)
     eq.scatter("x", "equity", source=eq_src, size=4, color="#5b8def")
@@ -123,6 +129,9 @@ def build_app(bars, trades_path, session_path, indicators_path):
     # Zooming or panning by hand changes which bars are on screen, and with them the labels.
     fig.x_range.on_change("start", lambda attr, old, new: _label_axis(ctx))
     fig.x_range.on_change("end", lambda attr, old, new: _label_axis(ctx))
+    # A label's room is measured against the canvas, and `sizing_mode="stretch_width"` replaces
+    # the nominal width with the one the browser measured, so a resize changes the answer too.
+    fig.on_change("width", lambda attr, old, new: _label_axis(ctx))
 
     layout = column(title,
                     row(start_in, tf_sel, cost_in, load_btn),
@@ -276,13 +285,18 @@ def _pane(ctx, spec, item, slot):
     A declared `y_range` becomes a fixed `Range1d`: an oscillator read against whatever happens
     to be in view is not the same measurement. `guides` are the levels that give that scale its
     meaning, and they go under the line. The x axis is switched off because the price chart
-    already prints the time of every bar these panes are aligned to.
+    already prints the time of every bar these panes are aligned to - and it keeps the price
+    chart's ticker rather than its own, so the grid lines stand on those same bars instead of
+    drawing a second, unrelated set of them. No tools either: the range object is shared, so a
+    wheel or a Reset on a pane is a wheel or a Reset on the candles, reached from a toolbar the
+    price chart already has.
     """
     y_range = (Range1d(*spec.y_range) if spec.y_range
                else DataRange1d(range_padding=Y_PAD))
-    pane = figure(x_range=ctx["fig"].x_range, y_range=y_range,
+    pane = figure(x_range=ctx["fig"].x_range, y_range=y_range, tools=[], toolbar_location=None,
                   width=1180, height=PANE_H, output_backend="webgl")
     pane.xaxis[0].visible = False
+    pane.xaxis[0].ticker = ctx["fig"].xaxis[0].ticker
     for level in spec.guides:
         pane.renderers.append(Span(dimension="width", location=float(level),
                                    line_color="#888888", line_width=1,

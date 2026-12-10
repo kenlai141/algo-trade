@@ -66,10 +66,11 @@ def bar_ticks(index: pd.DatetimeIndex, *, start: int = 0, max_labels: int = 12,
     exists - no time is invented for a moment the market did not trade.
 
     `min_gap` is the width of one label in bars (see `min_label_gap`) and does the typing:
-    ticks closer than that are dropped, so are days too short to be worth naming (the one or
-    two Saturday bars that sit right in front of Monday's open would otherwise print over it)
-    and ones whose label would hang off the edge of the canvas. `max_labels` then thins what
-    is left, and at least one label always survives.
+    ticks closer than that are dropped, so are days too short to be worth naming (under half
+    the label room, which catches the one or two Saturday bars that sit right in front of
+    Monday's open and would otherwise print over it) and ones whose label would hang off the
+    edge of the canvas. `max_labels` then thins what is left, and at least one label always
+    survives.
     """
     n = len(index)
     if n == 0:
@@ -80,8 +81,14 @@ def bar_ticks(index: pd.DatetimeIndex, *, start: int = 0, max_labels: int = 12,
         return [int(i) for i in np.flatnonzero(np.r_[True, moved])]
 
     def select(cand, sizes=None):
-        if sizes is not None:                      # a session too short to name is not a tick
-            cand = [i for i, size in zip(cand, sizes) if size >= min_gap]
+        if sizes is not None:
+            # A session too short to be worth naming is not a tick - but the floor is about the
+            # session, not the label. `min_gap` is how much room a label needs, and the spacing
+            # pass below is what keeps labels apart; asking a session to be a whole label wide
+            # starves the axis, because on a narrow canvas a 24-bar day never clears 33 bars and
+            # every day in view goes at once, leaving the fallback to print a single date.
+            floor = max(2, min_gap // 2)
+            cand = [i for i, size in zip(cand, sizes) if size >= floor]
         spaced = []
         for i in cand:
             if not spaced or i - spaced[-1] >= min_gap:

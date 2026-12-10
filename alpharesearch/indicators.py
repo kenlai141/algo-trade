@@ -183,9 +183,14 @@ def save_settings(items: list[dict], path) -> None:
 
 
 def prune(items: list[dict]) -> tuple[list[dict], list[str]]:
-    """Split into (usable, dropped ids). A stale id is skipped with a note, never fatal."""
+    """Split into (usable, dropped ids). A stale id is skipped with a note, never fatal - which
+    has to cover an entry with no id to be stale about, not only a named indicator that went
+    away. `load_settings` rejects those, but this is a public helper for a hand-edited file."""
     kept, dropped = [], []
     for item in items:
-        (kept if item.get("id") in INDICATORS else dropped).append(
-            item if item.get("id") in INDICATORS else item["id"])
+        ident = item.get("id")
+        if ident in INDICATORS:
+            kept.append(item)
+        else:
+            dropped.append("<no id>" if ident is None else ident)
     return kept, dropped

@@ -166,6 +166,14 @@ class TestSettings:
         kept, skipped = IND.prune(items)
         assert [k["id"] for k in kept] == ["ema"] and skipped == ["gone"]
 
+    def test_prune_survives_an_entry_with_no_id_at_all(self):
+        """`load_settings` would have called this file malformed first, so this is the direct
+        call of a public helper - and "never fatal" has to mean an entry that is not even a
+        usable record, not just one naming an indicator that went away."""
+        kept, skipped = IND.prune([{"id": "ema", "params": {"period": 5}}, {"params": {}}])
+        assert [k["id"] for k in kept] == ["ema"]
+        assert len(skipped) == 1 and isinstance(skipped[0], str)
+
 
 class TestExtensible:
     def test_a_two_param_multi_series_pane_indicator_needs_no_app_change(self):

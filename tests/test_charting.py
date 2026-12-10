@@ -147,3 +147,38 @@ class TestBarTicks:
         ticks, labels = bar_ticks(idx, min_gap=500)         # wider than the whole window
         assert len(ticks) == 1 and 0 <= ticks[0] < len(idx)
         assert labels[ticks[0]]
+
+
+class TestNarrowCanvas:
+    """A canvas narrower than the plot's nominal width asks for more bar room per label.
+
+    `sizing_mode="stretch_width"` hands the model the measured width, so the same week shown in
+    a side-by-side window has to fit its day labels into ~500 pixels instead of 1180. The gap
+    grows with the request - and a gap wider than a trading day has to thin the days, not
+    erase them. The fallback above is for a window too small to name; this is a window a week
+    wide, where one label out of seven is a bug rather than a last resort.
+    """
+
+    # a week of hourly bars: 23-25 bar days, which is what XAUUSD looks like at tf="1h"
+    HOUR_WEEK = pd.date_range("2025-06-02 01:00", periods=168, freq="h")
+
+    def test_the_measured_collapse_at_five_hundred_pixels(self):
+        """The sign-off capture was 867 device pixels at a Retina scale, i.e. a ~500 CSS pixel
+        canvas. Every 24-bar day came out narrower than the 33 bars a label then needed, so all
+        seven were dropped at once and a week of price action printed a single date."""
+        gap = min_label_gap(len(self.HOUR_WEEK), 500)
+        assert gap > 24                                 # the trap: no day clears it
+        ticks, labels = bar_ticks(self.HOUR_WEEK, start=0, min_gap=gap)
+        assert len(ticks) >= 3                          # thinned, not emptied
+        assert set(ticks) == set(labels)
+
+    def test_thinning_still_keeps_the_labels_apart(self):
+        """Naming more days is only allowed as far as they do not print over each other."""
+        gap = min_label_gap(len(self.HOUR_WEEK), 500)
+        ticks, _ = bar_ticks(self.HOUR_WEEK, start=0, min_gap=gap)
+        assert all(b - a >= gap for a, b in zip(ticks, ticks[1:]))
+
+    def test_a_canvas_wide_enough_for_every_day_is_left_alone(self):
+        gap = min_label_gap(len(self.HOUR_WEEK), 1180)
+        ticks, _ = bar_ticks(self.HOUR_WEEK, start=0, min_gap=gap)
+        assert len(ticks) == 6                          # what the fitted app opens with

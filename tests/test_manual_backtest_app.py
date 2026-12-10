@@ -690,3 +690,54 @@ class TestRestoreAndHonesty:
         app._remove_indicator(ctx, ctx["indicators"][0])
         assert before == (Path(ctx["trades_path"]).read_bytes(),
                           Path(ctx["session_path"]).read_bytes())
+
+
+class TestSharedChrome:
+    """A pane is the same chart cut into pieces, so it must not grow its own controls.
+
+    Every pane and the equity curve hold the price chart's `x_range` *object*. That is what makes
+    them move together for free, and it is also what makes a default toolbar on them dangerous:
+    a wheel over the RSI pane zooms the candles, and a Reset there re-frames the whole chart.
+    Their gridlines came from their own tickers too, drawing vertical lines at round bar numbers
+    that matched nothing labelled above them.
+    """
+
+    def test_a_pane_and_the_equity_curve_carry_no_tools(self, zig_ctx, app):
+        _start_step(app, zig_ctx, "2025-03-04 01:00")
+        _add(app, zig_ctx, "RSI")
+        assert list(zig_ctx["pane_box"].children[0].tools) == []
+        assert list(zig_ctx["eq"].tools) == []
+
+    def test_only_the_price_chart_offers_a_toolbar(self, zig_ctx, app):
+        _start_step(app, zig_ctx, "2025-03-04 01:00")
+        _add(app, zig_ctx, "RSI")
+        assert zig_ctx["pane_box"].children[0].toolbar_location is None
+        assert zig_ctx["eq"].toolbar_location is None
+        assert zig_ctx["fig"].toolbar_location == "right"      # one, where the candles are
+
+    def test_the_price_chart_keeps_the_tools_the_panes_gave_up(self, zig_ctx, app):
+        _start_step(app, zig_ctx, "2025-03-04 01:00")
+        _add(app, zig_ctx, "RSI")
+        names = [type(t).__name__ for t in zig_ctx["fig"].tools]
+        assert "WheelZoomTool" in names and "ResetTool" in names
+
+    def test_a_panes_gridlines_land_on_the_labelled_bars(self, zig_ctx, app):
+        """A `Grid` with no ticker of its own follows its axis's, so handing the pane the price
+        chart's `FixedTicker` is what lines the two sets of vertical lines up."""
+        _start_step(app, zig_ctx, "2025-03-04 01:00")
+        _add(app, zig_ctx, "RSI")
+        ticker = zig_ctx["fig"].xaxis[0].ticker
+        assert zig_ctx["pane_box"].children[0].xaxis[0].ticker is ticker
+        assert zig_ctx["eq"].xaxis[0].ticker is ticker
+        assert zig_ctx["pane_box"].children[0].xgrid[0].ticker is None   # so it follows the axis
+
+    def test_a_narrower_canvas_re_labels_the_axis(self, ctx, app):
+        """The label gap is computed from `fig.width`, and `sizing_mode="stretch_width"` replaces
+        that with the width the browser measured. A resize therefore changes how many labels fit,
+        which the axis only learns if something is watching for it: panning re-labels, resizing
+        did not, and the chart kept the label set it was born with."""
+        _start_step(app, ctx, "2025-03-04 01:00")
+        wide = list(ctx["fig"].xaxis[0].ticker.ticks)
+        assert wide
+        ctx["fig"].width = 480
+        assert list(ctx["fig"].xaxis[0].ticker.ticks) != wide

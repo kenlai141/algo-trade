@@ -23,6 +23,19 @@ def synth_week_bars(monday, n_days=5, n_bars=12, start_hour=6):
                          "close": px + 0.5, "volume": 0.0}, index=idx)
 
 
+def zigzag_bars(n=240, start="2025-03-03 00:00", freq="5min"):
+    """OHLC bars that both rise and fall, unlike `synth_week_bars`.
+
+    Wilder RSI needs down bars: on a strictly rising series the down-average is zero and the
+    whole column is NaN, so an RSI test written against `synth_week_bars` would pass while
+    drawing an empty line. The alternating -1.5 step always outweighs the 0.01 drift.
+    """
+    idx = pd.date_range(start, periods=n, freq=freq)
+    c = 100.0 + np.arange(n) * 0.01 + np.where(np.arange(n) % 2, -1.5, 0.0)
+    return pd.DataFrame({"open": c, "high": c + 1.0, "low": c - 1.0,
+                         "close": c, "volume": 0.0}, index=idx)
+
+
 @pytest.fixture
 def synth_week():
     """Factory form of `synth_week_bars`, for tests that build their own weeks."""

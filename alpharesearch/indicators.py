@@ -1,0 +1,123 @@
+"""User-selectable chart indicators: registry, primitives, parameter validation.
+
+Pure module - no Bokeh, no document. The app asks for an indicator by id, gets its
+parameters validated, and draws what `compute` returns. Adding an indicator is one
+`register()` call here; nothing in the app changes. Spec:
+docs/superpowers/specs/2026-12-10-chart-indicators-design.md
+
+Values are never stored. Everything is recomputed from the bars it is given, which is what
+keeps a replay honest: an indicator cannot use a bar the replay has not revealed.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+import numpy as np
+import pandas as pd
+
+from .features import rsi as _wilder_rsi
+
+KINDS = ("overlay", "pane")
+# Assigned by position in the user's list, so two EMAs are always visibly different.
+PALETTE = ("#f2a93b", "#5b8def", "#ab47bc", "#26c6da", "#8d6e63", "#d4e157")
+
+
+def ema(close: pd.Series, span: int) -> pd.Series:
+    """EMA on the close, the same recursion `features` uses inline (span, adjust=False)."""
+    return close.ewm(span=int(span), adjust=False).mean()
+
+
+def rsi(close: pd.Series, period: int) -> pd.Series:
+    """Wilder RSI, 0-100. Delegates to the feature primitive so there is one definition.
+
+    NaN for the first `period` bars (`wilder_smooth` sets `min_periods`), and NaN throughout
+    for a series with no down bars. Both are correct: the indicator has no opinion yet.
+    """
+    return _wilder_rsi(close, int(period))
+
+
+@dataclass(frozen=True)
+class Param:
+    name: str
+    label: str
+    default: float
+    lo: float
+    hi: float
+    integer: bool = True
+
+
+@dataclass(frozen=True)
+class Indicator:
+    id: str
+    label: str
+    kind: str
+    params: tuple[Param, ...]
+    compute: Callable[..., dict]
+    series: tuple[str, ...] = ()                    # names compute() returns, in draw order
+    y_range: tuple[float, float] | None = None      # pane only; None = autoscale
+    guides: tuple[float, ...] = ()                  # pane only; horizontal reference lines
+
+
+INDICATORS: dict[str, Indicator] = {}
+
+
+def register(ind: Indicator) -> Indicator:
+    if ind.kind not in KINDS:
+        raise ValueError(f"indicator {ind.id} has kind {ind.kind!r}, expected one of {KINDS}")
+    if not ind.params:
+        raise ValueError(f"indicator {ind.id} declares no parameters")
+    INDICATORS[ind.id] = ind
+    return ind
+
+
+def get(ind_id: str) -> Indicator:
+    try:
+        return INDICATORS[ind_id]
+    except KeyError:
+        raise ValueError(f"no such indicator {ind_id!r}; available: "
+                         f"{', '.join(sorted(INDICATORS))}") from None
+
+
+def parse_params(ind: Indicator, raw: dict) -> dict:
+    """Coerce user text to the values `compute` wants, or say which one is wrong.
+
+    Missing keys take their default, so a partially typed row still works; a value outside
+    the range is refused rather than silently clamped, because a clamped 5000-bar EMA is not
+    what the user asked to see.
+    """
+    out = {}
+    for p in ind.params:
+        v = raw.get(p.name, p.default)
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            raise ValueError(f"{p.name} must be a number, got {v!r}") from None
+        if not np.isfinite(f):
+            raise ValueError(f"{p.name} must be a finite number, got {v!r}")
+        if not p.lo <= f <= p.hi:
+            raise ValueError(f"{p.name} must be between {p.lo:g} and {p.hi:g}, got {f:g}")
+        out[p.name] = int(round(f)) if p.integer else f
+    return out
+
+
+register(Indicator(
+    id="ema", label="EMA", kind="overlay",
+    params=(Param("period", "period", 200, 2, 5000),),
+    compute=lambda bars, period: {"ema": ema(bars["close"], period)},
+    series=("ema",)))
+
+register(Indicator(
+    id="rsi", label="RSI", kind="pane",
+    params=(Param("period", "period", 14, 2, 200),),
+    compute=lambda bars, period: {"rsi": rsi(bars["close"], period)},
+    series=("rsi",), y_range=(0, 100), guides=(30, 70)))
+
+
+def listing() -> tuple[Indicator, ...]:
+    """Registry order, which is the dropdown order and the colour order.
+
+    A function, not a module-level tuple: a constant snapshot would silently omit whatever
+    gets registered next, which is the entire point of this module.
+    """
+    return tuple(INDICATORS.values())

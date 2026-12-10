@@ -23,20 +23,45 @@ at a time - concurrent sessions share the CSV and can overwrite each other.
 
 ## Manual backtest replay
 
+Start the server from the repo root (no cache build needed - it reads `XAUUSD_M5_HKT.csv`
+directly, so install `requirements.txt` first):
+
     .venv/bin/bokeh serve scripts/manual_backtest_app.py --show
 
-Opens `http://localhost:5006/manual_backtest_app`. Enter a **Start** time (HKT, e.g.
-`2025-03-03 08:00`), pick a **Timeframe** (5m/15m/1h/1d) and a **Cost / side** (default the
-COMEX MGC figure), then **Load / Start**. **Step ▶** reveals the next bar; **Long / Short /
-Flat** open, flip or close a single position at the bar you can currently see — no future
-bar is ever shown, so a decision can't use information it shouldn't have. **Undo** reverses
-the last decision; **Stop session** closes any open position and finalises.
+This opens `http://localhost:5006/manual_backtest_app` in a browser; if the browser doesn't
+open on its own, go to that address. To serve without launching a browser, drop `--show`.
 
-Win rate and supporting stats (trades, net bps, profit factor, avg win/loss, max drawdown,
-USD/lot) update live from your closed trades. Each closed round trip is written immediately
-to `manual_backtest/trades.csv`; the cursor and open position persist to
-`manual_backtest/session.json` so a reload resumes the session.
+### Running a session
+
+1. Enter a **Start** time (HKT, e.g. `2025-03-03 08:00`), pick a **Timeframe**
+   (5m/15m/1h/1d) and a **Cost / side** in `$/oz` (default `0.19`, the COMEX MGC figure),
+   then press **Load / Start**. Bars before the start time are never revealed; the chart
+   keeps the most recent 160 revealed bars in view as you step forward.
+2. **Step ▶** reveals the next bar. **Long / Short / Flat** open, flip or close the single
+   position at the bar you can currently see — no future bar is ever shown, so a decision
+   can't use information it shouldn't have. Every fill is at the visible bar's close.
+3. **Undo** reverses your last decision — the position, not the cursor, so the chart never
+   shows a bar again that you have already seen. **Stop session** closes any open position
+   and finalises.
+
+Win rate and supporting stats (trades, win rate, net bps, profit factor, avg win/loss,
+max drawdown, USD/lot) update live from your closed trades; profit factor shows `—` whenever
+there are no losing trades to divide by.
+
+### Files and resuming
+
+Each closed round trip is written immediately to `manual_backtest/trades.csv` (`session_id,
+cost_per_side, entry_ts, exit_ts, side, entry_px, exit_px, bars_held, exit_reason, ret_gross,
+cost, ret_net, pnl_price, pnl_usd_1lot`). That file is tracked in git — hand-made results
+belong in the repo. The cursor and open position persist to `manual_backtest/session.json`,
+which is git-ignored: opening the page again resumes the unfinished session where you left
+it (with no undo history).
+
+Exit reasons are `manual`, `flip`, `session_end` and `end_of_data`. Pressing
+**Load / Start** while a position is still open books it as `session_end` rather than
+dropping it, and reaching the end of the data books it as `end_of_data`.
 
 Design: `docs/superpowers/specs/2026-12-10-manual-backtest-replay-design.md`.
 Use one browser tab at a time — concurrent sessions share the files and can overwrite
-each other.
+each other. If `trades.csv` is hand-edited into a malformed state, the app says
+`not saved - ...` and refuses to overwrite it; fix the file, then reload.

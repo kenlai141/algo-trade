@@ -1,0 +1,301 @@
+# Manual Backtest Replay — Design
+
+Date: 2026-12-10
+Status: draft for user review
+Deliverable: a local, interactive Bokeh app that replays XAUUSD M5 history one bar at a
+time so the user can make discretionary trade decisions by eye, stop at any moment, and
+read the resulting win rate and related statistics. A simplified TradingView "bar replay"
+plus manual order entry.
+
+## 1. Purpose
+
+The research pipeline tests hypotheses that can be written as formulas (`order_backtest`,
+the study scripts, the RL agent). Many real setups cannot: a trader reads the shape of a
+move, the session it happens in, a level they recognise, and decides. This tool lets the
+user replay history bar-by-bar, act on that judgement, and get honest feedback on how
+those manual decisions performed — without seeing a single future bar.
+
+In scope:
+- Load local bars (`alpharesearch.data.load_bars`), optional timeframe resample.
+- Choose a start time; reveal bars one at a time from there.
+- Place a single net position (Flat / Long / Short), flipping or closing in one click.
+- Stop the session at any time (or run out of data); any open position is closed.
+- Persist every closed round trip to a CSV; compute win rate + supporting stats.
+- Live readouts: current bar, position status, floating P&L, session statistics.
+
+Out of scope:
+- Any automatic strategy logic, stop/target engine, or signal generation — the human is
+  the strategy.
+- Multiple simultaneous or pyramided positions (single net position only).
+- Live/paper trading against a broker; order-book depth; any data source but the local CSV.
+- Changes to existing studies, the RL package, or the `data_cache` artifacts.
+
+## 2. Chosen approach
+
+**Standalone Bokeh server app + a pure logic module**, mirroring the level annotator
+(`docs/superpowers/specs/2026-12-07-level-annotator-design.md`) exactly: a
+Bokeh-server process drives a reactive candlestick chart, all trading rules live in a
+Bokeh-free module so they are unit-tested without a browser, and a CSV on disk is the
+source of truth for results.
+
+Considered and rejected:
+- **Replay mode inside `level_annotator_app.py`** — that file is already ~360 lines of
+  event handling for a *level-drawing* tool; a *replay-decisioning* tool has a different
+  lifecycle, and coupling them risks a just-shipped feature.
+- **Offline self-contained HTML/JS player** (the `sr_spotcheck` HTML approach) — would
+  force the P&L/win-rate maths into JavaScript, duplicating the Python conventions the
+  studies rely on, and "write the CSV on every click" needs a Python process anyway.
+
+The chart is the annotator's candle rendering (quad bodies + segment wicks, hover, WebGL),
+and the trade record and statistics reuse the exact conventions of
+`alpharesearch/order_backtest.py` so a manual result reads the same way as an automated one.
+
+## 3. File layout
+
+```
+alpharesearch/manual_backtest.py    pure logic: state machine, fills, stats, CSV store — no Bokeh
+alpharesearch/charting.py           candle_data(): the shared OHLC->glyph-dict helper (extracted)
+scripts/manual_backtest_app.py      Bokeh document + controls only
+scripts/level_annotator_app.py      edits: import candle_data/UP/DOWN from alpharesearch.charting
+alpharesearch/config.py             MANUAL_* paths, cost/timeframe constants
+tests/test_manual_backtest.py       TDD suite for the pure module
+tests/test_manual_backtest_app.py   app smoke tests (import-by-path harness)
+manual_backtest/trades.csv          the closed trades (tracked in git)
+manual_backtest/session.json        resumable cursor + open position (git-ignored working state)
+README.md                           a "Manual backtest replay" usage section
+```
+
+`candle_data` (and the `UP`/`DOWN` colours) currently live inside
+`level_annotator_app.py`; both apps need them, so they move to `alpharesearch/charting.py`
+and both scripts import from there. This is the repo's standing rule — reference shared
+code rather than copy it — and it is a pure move with no behaviour change, so the existing
+annotator tests still cover it.
+
+Launch: `.venv/bin/bokeh serve scripts/manual_backtest_app.py --show`
+→ `http://localhost:5006/manual_backtest_app`.
+
+## 4. Data, timeframe, and choosing where to start
+
+Bars come from `load_bars()` against `XAUUSD_M5_HKT.csv` (naive HKT DatetimeIndex, one row
+per 5-minute bar). `load_bars` already rejects `high < low` and non-positive prices, so the
+replay starts from data the rest of the pipeline also trusts.
+
+A **Timeframe** dropdown offers `5m` (raw), `15m`, `1h`, `1d`, resampled through the
+existing `data.aggregate()` (`label="left", closed="left"`, so a bar's timestamp is its
+window start). All cursor/index logic runs on the chosen frame; switching timeframe is done
+at session start, not mid-session.
+
+A **Start** text box takes an HKT wall-clock datetime, `YYYY-MM-DD` or
+`YYYY-MM-DD HH:MM`. `resolve_start(bars, start)` returns the positional index of the first
+bar at or after that time; a value outside the data's range, or unparseable, is reported in
+the status line and the session simply does not start (no crash, no empty chart). Pressing
+**Load / Start** snapshots that frame, sets the cursor to the start index, and reveals that
+first bar.
+
+## 5. The trade model and fills (the no-lookahead invariant)
+
+A session holds an ordered `bars` frame and an integer `cursor` — the index of the newest
+**revealed** bar. The chart, the fill prices, and the statistics may all read bars
+`0 .. cursor` and **nothing beyond**. This is the one invariant the whole tool rests on.
+
+**Reveal.** `step()` advances `cursor` by one (clamped to the last bar). When `cursor`
+reaches the final bar the session auto-ends with reason `end_of_data`. Stepping is pure
+viewing — it never creates a trade.
+
+**Act.** Every decision fills at the **close of the currently revealed bar**, `close[cursor]`
+— a price the user can plainly see on a completed candle, so no decision uses information
+from a bar that has not yet printed. Allowed actions, on state `position ∈ {flat, long,
+short}`:
+
+| action | flat | long | short |
+|---|---|---|---|
+| **Long**  | open long | no-op | close short **and** open long (flip) |
+| **Short** | open short | close long **and** open short (flip) | no-op |
+| **Flat**  | no-op | close long | close short |
+
+A flip is two events at the same fill price: the old position closes (booking a trade) and
+a new one opens at `close[cursor]`. A "no-op" changes nothing and records nothing — it does
+not touch the trade list or the undo stack.
+
+A trade is a closed round trip: `{entry_ts, entry_px, exit_ts, exit_px, side, bars_held}`
+with `entry_px = close[entry_index]`, `exit_px = close[exit_index]`,
+`bars_held = exit_index - entry_index` (≥ 0). Opening and closing on the same revealed bar
+is legal: it is a 0-bar trade that loses exactly its cost, which is a truthful outcome of a
+needless click rather than a bug.
+
+**Undo.** Before each state-changing action the session pushes a snapshot of its position
+state (position, open trade, trade count). `undo()` restores the most recent snapshot,
+reversing one trade decision. It does not undo bar reveals. An undo with nothing to undo is
+a no-op.
+
+**Stop.** `stop(reason="session_end")` closes any open position at `close[cursor]` (reason
+`session_end`), marks the session ended, and leaves further actions disabled until a new
+**Load / Start**. The end-of-data path is the same close, reason `end_of_data`. This is what
+makes "stop at any moment" produce a well-defined, complete set of round trips.
+
+## 6. Statistics
+
+Computed over the **closed** trades of the session, in the same space as
+`order_backtest.order_backtest()` (log returns net of cost):
+
+- per trade, mirroring `order_backtest.record`:
+  - `ret_gross = side * log(exit_px / entry_px)`
+  - `cost     = cost_per_side/entry_px + cost_per_side/exit_px`  (two sides per round trip)
+  - `ret_net  = ret_gross - cost`
+  - `pnl_price   = side * (exit_px - entry_px)`  (signed move, USD/oz)
+  - `pnl_usd_1lot = pnl_price * CONTRACT_OZ - 2 * cost_per_side * CONTRACT_OZ`  (one MGC contract)
+- session summary:
+  - `n_trades`
+  - `win_rate = mean(ret_net > 0)`  ← the headline number the user asked for
+  - `net_bps = sum(ret_net) * 1e4`
+  - `avg_trade_net_bps`, `avg_win_bps`, `avg_loss_bps` (wins/losses split on `ret_net`)
+  - `profit_factor = sum(win ret_net) / abs(sum(loss ret_net))`  (`nan` if no losses, `inf`→
+    shown as "—" if no wins)
+  - `max_drawdown` of the cumulative-`ret_net` trade equity, via `evaluation.max_drawdown`
+  - `total_usd_1lot = sum(pnl_usd_1lot)`
+
+`cost_per_side` is captured per session, so a stored trade is reproducible and comparable.
+The default is `config.COST_PER_SIDE` = $0.19/oz per side (COMEX MGC: $1.90 per side per
+contract / 10 oz), but it is editable at session start (see §8) so a "pure accuracy" pass
+can set it to zero. There is **no** `r_multiple`: a manual trade carries no automatic risk
+width, so R is undefined; the tool reports price/USD/return instead.
+
+## 7. Persistence (CSV is the source of truth)
+
+`manual_backtest/trades.csv`, one row per closed trade, columns:
+
+```
+session_id, cost_per_side, entry_ts, exit_ts, side, entry_px, exit_px,
+bars_held, exit_reason, ret_gross, cost, ret_net, pnl_price, pnl_usd_1lot
+```
+
+Writes go through the same atomic pattern as `annotation._write_levels`: serialise to a temp
+file in the same directory, then `os.replace`, so an interrupted write cannot truncate the
+file. Prices are stored at full float precision. A closed trade is appended at the moment it
+closes (flip, flat, stop, or end-of-data) — there is no save button to forget.
+
+`manual_backtest/session.json` is the resumable working state (git-ignored, like the
+annotator's `week_queue.json`): `session_id`, timeframe, `start_ts`, `cursor`,
+`cost_per_side`, `ended`, and the `open_trade` (side, entry index/price/timestamp). On app
+start, if this file exists the app offers to **resume** the last session — it reloads that
+session's closed trades from the CSV by `session_id`, restores the cursor and any open
+position, and continues. A **Load / Start** always begins a new `session_id` and appends.
+
+Failure handling mirrors `annotation.load_levels`: an absent CSV is "no trades yet"; a
+malformed CSV (bad structure, or non-finite `entry_px`/`exit_px`/`ret_net`) raises
+`MalformedTradesError` naming the path and offending line and the app **refuses to start**,
+because silently overwriting a file of recorded decisions is the one unrecoverable failure
+here. Two browser tabs share one CSV/JSON and can overwrite each other: supported
+limitation, use one tab.
+
+## 8. UI and interaction
+
+Bokeh `figure`, x_axis_type `datetime`, WebGL backend, sized like the annotator
+(~1180 × 620). Rendered content is always limited to bars `0 .. cursor`.
+
+Candles reuse `charting.candle_data`. Drawn on top, only for revealed bars:
+- a **cursor rule** (`Span`, vertical) marking the bar the user is standing on;
+- **entry markers** (`scatter`): up-triangle for a long entry, down-triangle for a short,
+  coloured `UP`/`DOWN`; **exit markers**: a cross at each exit price;
+- a **trade line** (`segment`) joining each entry to its exit, so the taken trades are
+  legible on the price axis;
+- an optional **equity curve**: a small second `figure` under the chart plotting cumulative
+  `ret_net` against each trade's exit time.
+
+Controls, grouped by what they act on:
+
+- **Session bar (top):** `Start` text box, `Timeframe` select, `Cost / side` text box
+  (seeded `0.19`), `Load / Start` button. Editing any field is a setup action; it does not
+  disturb a running session until `Load / Start` is pressed.
+- **Replay bar:** `Step ▶` (reveal next bar). Enabled whenever a session is live.
+- **Decision bar:** `Long`, `Short`, `Flat`, `Undo`, `Stop session`. The current position
+  is shown as the active button. Disabled before a session starts and after it ends.
+
+Sidebar `Div` panels, refreshed after every action:
+- **Bar:** time, O/H/L/C of the revealed bar, and its close price.
+- **Position:** `FLAT`, or `LONG/SHORT @ <px>` with the floating P&L
+  (`side * log(close[cursor]/entry_px)`) of the open trade.
+- **Stats:** the §6 summary (n trades, win rate, net bps, profit factor, avg win/loss,
+  max drawdown, total $/lot).
+- **Status:** one-line feedback (`opened LONG @ 2031.40`, `can't start: date before first
+  bar`, `session ended — end of data`, …), styled like the annotator's `_note`.
+
+Wheel/box zoom and pan remain available; because a decision reads the **cursor**, not the
+pointer, zooming the view can never change a fill price. Panning left to re-inspect is fine,
+but the revealed set only ever grows (no un-revealing) to keep replay honest.
+
+**View fitting.** On start and after every `step`, `x_range` is fit explicitly to the last
+`MANUAL_LOOKBACK_BARS` revealed bars so the newest (cursor) bar sits near the right edge —
+the TradingView-replay feel — while earlier trades stay reachable by panning left. The
+annotator's lesson applies verbatim: assigning to a `DataRange1d` disables its auto-ranging
+for good, so the range is computed and set by hand (`_fit_view` pattern), never left to
+auto-range, and a NaN is never assigned.
+
+## 9. Failure handling summary
+
+- Start time unparseable or outside the data → status message, session not started.
+- No timeframe bars after the start (e.g. a start on a weekend gap end) → resolve to the
+  next valid bar; if none exists, status message, no session.
+- Decision or step before a session exists, or after it ended → ignored (buttons disabled).
+- `trades.csv` absent → empty; malformed → refuse to start, name path and line.
+- `session.json` unreadable → treat as "no session to resume" and start fresh; never let a
+  corrupt cursor file block a new session.
+- End of data reached → auto-close open trade (`end_of_data`), disable controls, note it.
+- Two tabs → last write wins; documented single-tab limitation.
+
+## 10. Testing
+
+`tests/test_manual_backtest.py` (pure module, no Bokeh), driven by small synthetic frames
+built from `conftest.synth_week_bars` (values pinned so fills are exact):
+- `resolve_start` snaps to the first bar at/after a date, honours `HH:MM`, and raises on
+  out-of-range / unparseable input.
+- fills use the **current revealed** close: go Long then Flat one step later exits at that
+  later bar's close, never a future value.
+- **no-lookahead**: a future bar spiked to an absurd price is invisible — `step` cannot pass
+  `len(bars)-1`, and a trade's exit equals a revealed close.
+- position state machine: flat→long opens; long→flat closes; long→short flips (exactly one
+  closed trade booked and a new short open at the same price); no-op states change nothing.
+- same-bar open+close is a 0-bar trade losing exactly its round-turn cost.
+- `undo` reverses the last decision and restores the prior position; repeated undo unwinds;
+  undo with no history is a no-op.
+- `stop` / end-of-data close the open position at the current close with the right
+  `exit_reason`.
+- `summarize` matches hand-computed `win_rate`, `net_bps`, `avg_win_bps`, `avg_loss_bps`,
+  `profit_factor` (incl. the no-losses and no-wins edges) and `max_drawdown`; `ret_net =
+  ret_gross - cost` with cost = two sides.
+- CSV append→load round trip preserves precision, scopes rows by `session_id`, and leaves no
+  temp files; absent loads empty; malformed raises with path + line.
+- session.json save→load round trip restores cursor, open trade, cost, and ended flag.
+
+`tests/test_manual_backtest_app.py` (Bokeh, mirroring `test_level_annotator_app.py`'s
+import-by-path harness):
+- `build_app` produces the candle renderers, the cursor rule, the entry/exit marker sources,
+  and the three button groups.
+- buttons carry the right enabled flags before start, while live, and after stop.
+- `init(doc, bars=...)` with a start time sets the cursor and reveals exactly one bar.
+- importing the module does not read the 6 MB CSV (the `curdoc().session_context is None`
+  guard), so the test suite stays fast.
+
+Manual sign-off (not automated): drag-free clicking feel, WebGL legibility over a full
+session, and the equity curve are checked by hand in the browser.
+
+## 11. Config additions
+
+```
+MANUAL_DIR                = str(ROOT / "manual_backtest")
+MANUAL_TRADES_PATH        = str(ROOT / "manual_backtest" / "trades.csv")   # tracked
+MANUAL_SESSION_PATH       = str(ROOT / "manual_backtest" / "session.json") # git-ignored
+MANUAL_COST_DEFAULT       = COST_PER_SIDE          # $0.19 / oz / side (MGC)
+MANUAL_LOOKBACK_BARS      = 160                    # initial revealed window width
+MANUAL_TIMEFRAMES         = {"5m": None, "15m": "15min", "1h": "1h", "1d": "1D"}
+```
+
+`.gitignore` gains `manual_backtest/session.json`. `manual_backtest/trades.csv` is tracked
+(started with a header row only), matching how `annotations/drawn_levels.csv` is handled.
+
+## 12. Future (explicitly not now)
+
+Auto-play at a fixed speed; a scrolling follow-window; marking discretionary levels on the
+replay chart; importing an `order_backtest` run as a reference overlay; and multi-symbol /
+arbitrary-CSV loading. Each is a clean extension once the core replay loop, trade model, and
+CSV store are proven.

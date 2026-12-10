@@ -241,3 +241,37 @@ class TestUndo:
         s = self._s()
         assert s.decide("flat") is False         # flat->flat not recorded
         assert s.undo() is False                 # so undo has nothing
+
+
+class TestStop:
+    def test_stop_closes_open_at_current_close(self):
+        s = mb.ReplaySession(_flat_bars([100, 101, 102]), "2025-03-03", cost_per_side=0.0)
+        s.decide("long")                         # @100
+        s.step()                                 # @101
+        s.step()                                 # @102 (last bar)
+        # stepping onto the last bar auto-stops with end_of_data
+        assert s.ended is True
+        assert len(s.trades) == 1 and s.trades[0]["exit_px"] == 102.0
+        assert s.trades[0]["exit_reason"] == "end_of_data"
+
+    def test_manual_stop_reason(self):
+        s = mb.ReplaySession(_flat_bars([100, 101, 102, 103]), "2025-03-03",
+                             cost_per_side=0.0)
+        s.decide("short")
+        s.stop("session_end")
+        assert s.ended and s.position == "flat"
+        assert s.trades[-1]["exit_reason"] == "session_end"
+
+    def test_stop_when_flat_records_nothing(self):
+        s = mb.ReplaySession(_flat_bars([100, 101, 102, 103]), "2025-03-03",
+                             cost_per_side=0.0)
+        s.stop("session_end")
+        assert s.ended and s.trades == []
+
+    def test_actions_after_stop_are_ignored(self):
+        s = mb.ReplaySession(_flat_bars([100, 101, 102, 103]), "2025-03-03",
+                             cost_per_side=0.0)
+        s.stop("session_end")
+        assert s.decide("long") is False
+        assert s.step() is False
+        assert s.cursor == 0                     # no further reveal either

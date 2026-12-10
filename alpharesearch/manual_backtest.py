@@ -115,7 +115,10 @@ class ReplaySession:
         if self.ended:
             return False
         self.cursor = min(self.cursor + n, len(self.bars) - 1)
-        return self.cursor < len(self.bars) - 1
+        if self.cursor >= len(self.bars) - 1:
+            self.stop("end_of_data")
+            return False
+        return True
 
     @property
     def visible(self) -> pd.DataFrame:
@@ -170,3 +173,13 @@ class ReplaySession:
             return False
         self._restore(self._undo.pop())
         return True
+
+    # ------------------------------------------------------------- stop (Task 7)
+    def stop(self, reason: str = "session_end") -> None:
+        if self.open is not None:
+            self.trades.append(_make_trade(self.session_id, self.cost_per_side,
+                                 self.open["side"], self.open["entry_i"], self.cursor,
+                                 self.bars, reason))
+            self.open = None
+            self.position = "flat"
+        self.ended = True

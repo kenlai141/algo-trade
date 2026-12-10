@@ -126,6 +126,7 @@ LEVEL_GRAB_TOL_PX = 6
 MANUAL_DIR = str(ROOT / "manual_backtest")
 MANUAL_TRADES_PATH = str(ROOT / "manual_backtest" / "trades.csv")     # tracked
 MANUAL_SESSION_PATH = str(ROOT / "manual_backtest" / "session.json")  # git-ignored
+MANUAL_INDICATORS_PATH = str(ROOT / "manual_backtest" / "indicators.json")  # git-ignored
 MANUAL_COST_DEFAULT = COST_PER_SIDE   # $0.19 / oz / side (COMEX MGC), editable per session
 MANUAL_LOOKBACK_BARS = 160            # bars the fitted view holds as you step (display only)
 # Bars of history drawn before the start time. Purely display: a fill always happens at the

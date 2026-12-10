@@ -10,7 +10,10 @@ keeps a replay honest: an indicator cannot use a bar the replay has not revealed
 """
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 import numpy as np
@@ -142,3 +145,47 @@ def listing() -> tuple[Indicator, ...]:
     gets registered next, which is the entire point of this module.
     """
     return tuple(INDICATORS.values())
+
+
+class MalformedIndicatorsError(ValueError):
+    """The settings file exists but cannot be understood. The app degrades to "no
+    indicators" and says so; it never rewrites the file behind the user's back."""
+
+
+def load_settings(path) -> list[dict]:
+    """[{"id", "params"}, ...] from disk. Absent means []. Unreadable raises.
+
+    Order is the user's order and it is preserved: it is both the draw order and the colour
+    assignment, so sorting or deduplicating here would change the chart.
+    """
+    p = Path(path)
+    if not p.exists():
+        return []
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        raise MalformedIndicatorsError(f"{p}: {exc}") from None
+    if not isinstance(raw, list):
+        raise MalformedIndicatorsError(f"{p}: expected a list, got {type(raw).__name__}")
+    for k, item in enumerate(raw):
+        if not isinstance(item, dict) or "id" not in item or "params" not in item \
+                or not isinstance(item["params"], dict):
+            raise MalformedIndicatorsError(f"{p}: entry {k} is not {{id, params}}: {item!r}")
+    return [{"id": str(i["id"]), "params": dict(i["params"])} for i in raw]
+
+
+def save_settings(items: list[dict], path) -> None:
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(json.dumps(items, indent=1), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def prune(items: list[dict]) -> tuple[list[dict], list[str]]:
+    """Split into (usable, dropped ids). A stale id is skipped with a note, never fatal."""
+    kept, dropped = [], []
+    for item in items:
+        (kept if item.get("id") in INDICATORS else dropped).append(
+            item if item.get("id") in INDICATORS else item["id"])
+    return kept, dropped

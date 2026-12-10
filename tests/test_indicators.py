@@ -128,3 +128,40 @@ class TestRenderFrame:
         b = zigzag_bars(50)
         out = IND.render_frame(b, IND.get("ema"), {"period": 20}, warm_i=40, cursor=40)
         assert len(out["x"]) == 1 and len(out["ema"]) == 1
+
+
+class TestSettings:
+    def test_round_trip(self, tmp_path):
+        items = [{"id": "ema", "params": {"period": 200}},
+                 {"id": "rsi", "params": {"period": 14}}]
+        p = tmp_path / "indicators.json"
+        IND.save_settings(items, p)
+        assert IND.load_settings(p) == items
+
+    def test_an_absent_file_means_no_indicators(self, tmp_path):
+        assert IND.load_settings(tmp_path / "missing.json") == []
+
+    def test_writing_leaves_no_temp_file_behind(self, tmp_path):
+        p = tmp_path / "indicators.json"
+        IND.save_settings([{"id": "ema", "params": {"period": 5}}], p)
+        assert p.exists() and list(tmp_path.glob("*.tmp")) == []
+
+    def test_a_broken_file_raises_instead_of_silently_losing_the_setup(self, tmp_path):
+        p = tmp_path / "indicators.json"
+        p.write_text("{not json", encoding="utf-8")
+        with pytest.raises(IND.MalformedIndicatorsError):
+            IND.load_settings(p)
+
+    def test_the_wrong_shape_is_also_malformed(self, tmp_path):
+        p = tmp_path / "indicators.json"
+        p.write_text('{"id": "ema"}', encoding="utf-8")       # dict, not a list
+        with pytest.raises(IND.MalformedIndicatorsError):
+            IND.load_settings(p)
+        p.write_text('[{"id": "ema"}]', encoding="utf-8")     # params missing
+        with pytest.raises(IND.MalformedIndicatorsError):
+            IND.load_settings(p)
+
+    def test_prune_drops_entries_whose_indicator_no_longer_exists(self):
+        items = [{"id": "ema", "params": {"period": 5}}, {"id": "gone", "params": {}}]
+        kept, skipped = IND.prune(items)
+        assert [k["id"] for k in kept] == ["ema"] and skipped == ["gone"]

@@ -23,3 +23,4 @@ annotations/week_queue.json
 # Manual-backtest replay session state: the resumable cursor + open position. The closed
 # trades themselves (manual_backtest/trades.csv) ARE tracked - they are hand-made results.
 manual_backtest/session.json
+manual_backtest/indicators.json

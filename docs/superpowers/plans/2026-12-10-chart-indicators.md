@@ -32,7 +32,7 @@
 - Create: `tests/test_indicators.py`
 - Modify: `tests/conftest.py` (add `zigzag_bars` beside `synth_week_bars`)
 
-- [ ] **Step 1: Add the fixture this whole feature depends on**
+- [x] **Step 1: Add the fixture this whole feature depends on**
 
 `synth_week_bars` builds a strictly rising close, which makes Wilder RSI identically NaN (no
 down bars means a zero denominator). Anything that must see a real RSI number needs bars that
@@ -53,7 +53,7 @@ def zigzag_bars(n=240, start="2025-03-03 00:00", freq="5min"):
                          "close": c, "volume": 0.0}, index=idx)
 ```
 
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 2: Write the failing tests**
 
 Create `tests/test_indicators.py`:
 
@@ -144,13 +144,13 @@ class TestParams:
             IND.parse_params(IND.get("ema"), {"period": np.nan})
 ```
 
-- [ ] **Step 3: Run them to see the failure**
+- [x] **Step 3: Run them to see the failure**
 
 Run: `.venv/bin/python -m pytest tests/test_indicators.py -q -p no:randomly -o addopts=`
 Expected: collection error, `ModuleNotFoundError: No module named 'alpharesearch.indicators'`.
 (If instead it fails on `zigzag_bars`, Step 1 did not land.)
 
-- [ ] **Step 4: Write the module**
+- [x] **Step 4: Write the module**
 
 Create `alpharesearch/indicators.py`:
 
@@ -280,12 +280,12 @@ def listing() -> tuple[Indicator, ...]:
     return tuple(INDICATORS.values())
 ```
 
-- [ ] **Step 5: Run them to see them pass**
+- [x] **Step 5: Run them to see them pass**
 
 Run: `.venv/bin/python -m pytest tests/test_indicators.py -q -p no:randomly -o addopts=`
 Expected: `14 passed`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add alpharesearch/indicators.py tests/test_indicators.py tests/conftest.py
@@ -300,7 +300,7 @@ git commit -m "feat(indicators): registry with EMA and RSI primitives plus param
 - Modify: `alpharesearch/indicators.py` (append after `parse_params`)
 - Modify: `tests/test_indicators.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `tests/test_indicators.py`:
 
@@ -351,12 +351,12 @@ class TestRenderFrame:
         assert len(out["x"]) == 1 and len(out["ema"]) == 1
 ```
 
-- [ ] **Step 2: Run them to see the failure**
+- [x] **Step 2: Run them to see the failure**
 
 Run: `.venv/bin/python -m pytest tests/test_indicators.py::TestRenderFrame -q -p no:randomly -o addopts=`
 Expected: 7 failures, `AttributeError: module 'alpharesearch.indicators' has no attribute 'render_frame'`.
 
-- [ ] **Step 3: Implement it**
+- [x] **Step 3: Implement it**
 
 Append to `alpharesearch/indicators.py`:
 
@@ -382,12 +382,12 @@ def render_frame(bars: pd.DataFrame, ind: Indicator, params: dict,
     return out
 ```
 
-- [ ] **Step 4: Run them to see them pass**
+- [x] **Step 4: Run them to see them pass**
 
 Run: `.venv/bin/python -m pytest tests/test_indicators.py -q -p no:randomly -o addopts=`
 Expected: `21 passed`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add alpharesearch/indicators.py tests/test_indicators.py
@@ -404,7 +404,7 @@ git commit -m "feat(indicators): compute to the cursor, draw the visible slice a
 - Modify: `tests/test_indicators.py` (append)
 - Modify: `.gitignore`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `tests/test_indicators.py`:
 
@@ -446,12 +446,12 @@ class TestSettings:
         assert [k["id"] for k in kept] == ["ema"] and skipped == ["gone"]
 ```
 
-- [ ] **Step 2: Run them to see the failure**
+- [x] **Step 2: Run them to see the failure**
 
 Run: `.venv/bin/python -m pytest tests/test_indicators.py::TestSettings -q -p no:randomly -o addopts=`
 Expected: 6 failures, `AttributeError: ... has no attribute 'save_settings'`.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `alpharesearch/config.py`, add directly after `MANUAL_SESSION_PATH` (keep the trailing
 comment alignment of the block):
@@ -514,12 +514,12 @@ Add to `.gitignore` (next to the existing `manual_backtest/session.json` line):
 manual_backtest/indicators.json
 ```
 
-- [ ] **Step 4: Run them to see them pass**
+- [x] **Step 4: Run them to see them pass**
 
 Run: `.venv/bin/python -m pytest tests/test_indicators.py -q -p no:randomly -o addopts=`
 Expected: `27 passed`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add alpharesearch/indicators.py alpharesearch/config.py tests/test_indicators.py .gitignore
@@ -536,7 +536,7 @@ the registry. It must be tested, not asserted.
 **Files:**
 - Modify: `tests/test_indicators.py`
 
-- [ ] **Step 1: Write the test**
+- [x] **Step 1: Write the test**
 
 Append to `tests/test_indicators.py`:
 
@@ -577,14 +577,14 @@ class TestExtensible:
                 compute=lambda bars: {"y": bars["close"]}))
 ```
 
-- [ ] **Step 2: Run to see them pass or fail**
+- [x] **Step 2: Run to see them pass or fail**
 
 Run: `.venv/bin/python -m pytest tests/test_indicators.py::TestExtensible -q -p no:randomly -o addopts=`
 Expected: all 3 pass immediately (the machinery was built for this in Tasks 1–2). If any
 fails, fix `indicators.py` — **do not weaken the test**; a registry that cannot express a
 three-series pane indicator is not a registry.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add tests/test_indicators.py
@@ -599,7 +599,7 @@ git commit -m "test(indicators): pin that a new indicator is data, not an app ch
 - Modify: `scripts/manual_backtest_app.py`
 - Modify: `tests/test_manual_backtest_app.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `tests/test_manual_backtest_app.py`:
 
@@ -705,13 +705,13 @@ class TestIndicatorsOnChart:
         assert self._lines(ctx, app) == []                 # and it is not on the price chart
 ```
 
-- [ ] **Step 2: Run to see the failure**
+- [x] **Step 2: Run to see the failure**
 
 Run: `.venv/bin/python -m pytest tests/test_manual_backtest_app.py::TestIndicatorsOnChart -q -p no:randomly -o addopts=`
 Expected: 8 failures/errors, `AttributeError: ... no attribute '_add_indicator'` and
 `KeyError: 'ind_sel'`.
 
-- [ ] **Step 3: Implement the overlay path**
+- [x] **Step 3: Implement the overlay path**
 
 In `scripts/manual_backtest_app.py`:
 
@@ -950,12 +950,12 @@ def _sync_indicators(ctx, persist=True):
     _draw_indicators(ctx)
 ```
 
-- [ ] **Step 4: Run them to see them pass**
+- [x] **Step 4: Run them to see them pass**
 
 Run: `.venv/bin/python -m pytest tests/test_manual_backtest_app.py::TestIndicatorsOnChart -q -p no:randomly -o addopts=`
 Expected: `8 passed`. Then the whole app file: `.venv/bin/python -m pytest tests/test_manual_backtest_app.py -q -p no:randomly -o addopts=` → `26 passed` (18 before the task).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/manual_backtest_app.py tests/test_manual_backtest_app.py
@@ -975,7 +975,7 @@ numbers.
 - Modify: `scripts/manual_backtest_app.py` (`_pane`, `_sync_indicators`, imports)
 - Modify: `tests/test_manual_backtest_app.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `tests/test_manual_backtest_app.py`, extend the conftest import to
 `from tests.conftest import synth_week_bars, zigzag_bars`, then add this fixture next to the
@@ -1098,7 +1098,7 @@ Add `DataRange1d` to the bokeh models import at the top of the test file, beside
 from bokeh.models import DataRange1d
 ```
 
-- [ ] **Step 2: Run to see the failure**
+- [x] **Step 2: Run to see the failure**
 
 Run: `.venv/bin/python -m pytest tests/test_manual_backtest_app.py::TestPaneGeometry -q -p no:randomly -o addopts=`
 Expected: **4 failures, 3 passes.** The failures are the four behaviours this task adds — the
@@ -1107,7 +1107,7 @@ declared scale, the guides, the hidden pane axis, the height budget. The three t
 not break; leave them in. If a fourth one fails, read it before touching anything: Task 5 built
 the figure, so an unexpected failure there is a real defect, not a missing feature.
 
-- [ ] **Step 3: Implement it**
+- [x] **Step 3: Implement it**
 
 In `scripts/manual_backtest_app.py`, add `Range1d` to the existing `from bokeh.models import
 (...)` list, then replace `_pane` whole:
@@ -1159,12 +1159,12 @@ Call it from `_sync_indicators`, between the rebuild loop and the redraw:
     _draw_indicators(ctx)
 ```
 
-- [ ] **Step 4: Run them to see them pass**
+- [x] **Step 4: Run them to see them pass**
 
 Run: `.venv/bin/python -m pytest tests/test_manual_backtest_app.py -q -p no:randomly -o addopts=`
 Expected: `33 passed` (26 + 7).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/manual_backtest_app.py tests/test_manual_backtest_app.py
@@ -1183,7 +1183,7 @@ the claim that a pan costs nothing.
 - Modify: `scripts/manual_backtest_app.py`
 - Modify: `tests/test_manual_backtest_app.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 At the top of `tests/test_manual_backtest_app.py` add `import json` (beside `import
 importlib.util`) and `from alpharesearch import indicators as IND` (beside `from alpharesearch
@@ -1296,7 +1296,7 @@ class TestIndicatorRows:
         assert ctx["ind_inputs"]["period"].value == "14"   # RSI's default, not EMA's
 ```
 
-- [ ] **Step 2: Run to see the failure**
+- [x] **Step 2: Run to see the failure**
 
 Run: `.venv/bin/python -m pytest tests/test_manual_backtest_app.py::TestIndicatorRows -q -p no:randomly -o addopts=`
 Expected: **7 failures, 1 pass.** Two of the failures are `KeyError: 'inputs'` /
@@ -1304,7 +1304,7 @@ Expected: **7 failures, 1 pass.** Two of the failures are `KeyError: 'inputs'` /
 `test_the_file_records_the_request_never_the_numbers` — Task 5 already writes that shape, and
 it stays as the pin that the rows must not corrupt it.
 
-- [ ] **Step 3: Implement it**
+- [x] **Step 3: Implement it**
 
 In `scripts/manual_backtest_app.py`, add after `_overlay` / `_pane`:
 
@@ -1368,12 +1368,12 @@ Hook the rows into the structural rebuild — add this line to `_sync_indicators
     _draw_indicators(ctx)
 ```
 
-- [ ] **Step 4: Run them to see them pass**
+- [x] **Step 4: Run them to see them pass**
 
 Run: `.venv/bin/python -m pytest tests/test_manual_backtest_app.py -q -p no:randomly -o addopts=`
 Expected: `41 passed` (33 + 8).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/manual_backtest_app.py tests/test_manual_backtest_app.py
@@ -1392,7 +1392,7 @@ this feature cannot be judged next to it, so it gets its own task with its own t
 - Modify: `scripts/manual_backtest_app.py` (`build_app`, `ctx`, `_render`)
 - Modify: `tests/test_manual_backtest_app.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add `from bokeh.models.tickers import DatetimeTicker` to the imports at the top of
 `tests/test_manual_backtest_app.py`, then append:
@@ -1462,14 +1462,14 @@ def _walk(layout):
         yield from _walk(child)
 ```
 
-- [ ] **Step 2: Run to see the failure**
+- [x] **Step 2: Run to see the failure**
 
 Run: `.venv/bin/python -m pytest tests/test_manual_backtest_app.py::TestEquityOnTheBarAxis -q -p no:randomly -o addopts=`
 Expected: 6 failures/errors — `KeyError: 'eq'` in the first two and the last, and the middle
 three failing on the column names (the source still carries `t`, never `x`) or on the timestamp
 spacing the fix removes.
 
-- [ ] **Step 3: Implement it**
+- [x] **Step 3: Implement it**
 
 In `scripts/manual_backtest_app.py`, replace the equity figure block:
 
@@ -1509,12 +1509,12 @@ and the redraw itself, which uses the same `_pos()` the markers use:
     ctx["eq_src"].data = {"x": xs, "equity": cum}
 ```
 
-- [ ] **Step 4: Run them to see them pass**
+- [x] **Step 4: Run them to see them pass**
 
 Run: `.venv/bin/python -m pytest tests/test_manual_backtest_app.py -q -p no:randomly -o addopts=`
 Expected: `47 passed` (41 + 6).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/manual_backtest_app.py tests/test_manual_backtest_app.py
@@ -1532,7 +1532,7 @@ and the honesty claims in §9 of the spec get executable pins rather than prose.
 - Modify: `scripts/manual_backtest_app.py` (`init`, new `_restore_indicators`)
 - Modify: `tests/test_manual_backtest_app.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add `from alpharesearch import manual_backtest as mb` to the imports at the top of
 `tests/test_manual_backtest_app.py` (the older tests import it inside their bodies; leave them),
@@ -1638,7 +1638,7 @@ class TestRestoreAndHonesty:
                           Path(ctx["session_path"]).read_bytes())
 ```
 
-- [ ] **Step 2: Run to see the failure**
+- [x] **Step 2: Run to see the failure**
 
 Run: `.venv/bin/python -m pytest tests/test_manual_backtest_app.py::TestRestoreAndHonesty -q -p no:randomly -o addopts=`
 Expected: **5 failures, 2 passes.** The failures are the five that need a loader — the restored
@@ -1649,7 +1649,7 @@ already because Tasks 5-7 never route indicator state into the trade files, and
 because without a loader neither app has an indicator at all. That is precisely why the restore
 tests have to fail first.
 
-- [ ] **Step 3: Implement it**
+- [x] **Step 3: Implement it**
 
 In `scripts/manual_backtest_app.py`, add next to the other indicator functions:
 
@@ -1691,18 +1691,18 @@ status line:
     state = load_session(session_path)
 ```
 
-- [ ] **Step 4: Run them to see them pass**
+- [x] **Step 4: Run them to see them pass**
 
 Run: `.venv/bin/python -m pytest tests/test_manual_backtest_app.py tests/test_indicators.py -q -p no:randomly -o addopts=`
 Expected: `55 passed` (47 + 8) and `30 passed` for `tests/test_indicators.py` (27 from Tasks 1-3
 plus Task 4's three).
 
-- [ ] **Step 5: Full suite**
+- [x] **Step 5: Full suite**
 
 Run: `.venv/bin/python -m pytest -q > data_cache/pytest_indicators.log 2>&1; echo EXIT=$?; grep -c "^FAILED" data_cache/pytest_indicators.log`
 Expected: `EXIT=0`, `0`. The one skip is the pre-existing cache-dependent skip, not this feature.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add scripts/manual_backtest_app.py tests/test_manual_backtest_app.py
@@ -1722,7 +1722,7 @@ browser.
 - Modify: `docs/superpowers/specs/2026-12-10-manual-backtest-replay-design.md` (§8, §11)
 - Create: `data_cache/browser_probe_app.py` (git-ignored, never committed)
 
-- [ ] **Step 1: README**
+- [x] **Step 1: README**
 
 In `README.md`, insert this subsection immediately before `### Files and resuming`:
 
@@ -1759,7 +1759,7 @@ The equity curve below the chart was moved onto the same bar axis, so it lines u
 candles it describes instead of stretching across the hours nothing traded.
 ```
 
-- [ ] **Step 2: Cross-reference the replay spec**
+- [x] **Step 2: Cross-reference the replay spec**
 
 In `docs/superpowers/specs/2026-12-10-manual-backtest-replay-design.md` §8, replace the equity
 bullet:
@@ -1789,12 +1789,12 @@ MANUAL_INDICATORS_PATH    = str(ROOT / "manual_backtest" / "indicators.json") # 
 and update the sentence under that block to say that `.gitignore` gains
 `manual_backtest/session.json` and `manual_backtest/indicators.json`.
 
-- [ ] **Step 3: Run the suite once more before touching a browser**
+- [x] **Step 3: Run the suite once more before touching a browser**
 
 Run: `.venv/bin/python -m pytest -q > data_cache/pytest_indicators.log 2>&1; echo EXIT=$?; grep -c "^FAILED" data_cache/pytest_indicators.log`
 Expected: `EXIT=0`, `0`.
 
-- [ ] **Step 4: Write the browser probe launcher**
+- [x] **Step 4: Write the browser probe launcher**
 
 A second server pointed at the real app would resume the user's `manual_backtest/session.json`
 and rewrite their `trades.csv`. So the sign-off runs through a launcher that redirects all three
@@ -1829,7 +1829,7 @@ sys.modules["manual_backtest_app"] = _app
 _spec.loader.exec_module(_app)          # the guard runs init() against the patched paths
 ```
 
-- [ ] **Step 5: Look at it**
+- [x] **Step 5: Look at it**
 
 Run (background): `.venv/bin/bokeh serve data_cache/browser_probe_app.py --port 5007 > data_cache/probe_server.log 2>&1`
 Then: `curl -s -o /dev/null -w '%{http_code}\n' http://localhost:5007/browser_probe_app` → `200`.
@@ -1859,7 +1859,7 @@ Take three screenshots into `data_cache/` (git-ignored, so they document the che
 join the repo): the 1h weekend view with EMA 200 + RSI 14; a 5m view across the daily break; the
 page after the reload.
 
-- [ ] **Step 6: Stop the server and commit the docs**
+- [x] **Step 6: Stop the server and commit the docs**
 
 ```bash
 pkill -f "bokeh serve data_cache/browser_probe_app.py"

@@ -183,3 +183,59 @@ class ReplaySession:
             self.open = None
             self.position = "flat"
         self.ended = True
+
+
+# --------------------------------------------------------- trades CSV store (Task 8)
+def _empty_trades() -> pd.DataFrame:
+    return pd.DataFrame({c: pd.Series(dtype="object") for c in TRADE_COLUMNS})
+
+
+def load_trades(path=config.MANUAL_TRADES_PATH) -> pd.DataFrame:
+    """Read the trades CSV. Absent -> empty; damaged -> raise (never overwrite real work)."""
+    p = Path(path)
+    if not p.exists():
+        return _empty_trades()
+    try:
+        raw = pd.read_csv(p)
+    except pd.errors.ParserError as exc:
+        raise MalformedTradesError(f"{p}: cannot be parsed as CSV ({exc})") from exc
+    missing = [c for c in TRADE_COLUMNS if c not in raw.columns]
+    if missing:
+        raise MalformedTradesError(f"{p}: missing column(s) {missing}; refusing to overwrite")
+    out = raw[TRADE_COLUMNS].copy()
+    for col in ("entry_ts", "exit_ts"):
+        out[col] = pd.to_datetime(out[col], errors="coerce")
+    bad = pd.to_numeric(out["entry_px"], errors="coerce").isna() | \
+        pd.to_numeric(out["exit_px"], errors="coerce").isna() | \
+        pd.to_numeric(out["ret_net"], errors="coerce").isna()
+    if bad.any():
+        rows = (np.flatnonzero(bad.to_numpy()) + 2).tolist()     # +2: header + 1-based
+        raise MalformedTradesError(f"{p}: unusable prices on line(s) {rows}; refusing to overwrite")
+    return out.reset_index(drop=True)
+
+
+def _write_trades(path, frame: pd.DataFrame) -> None:
+    """Replace the CSV atomically so an interrupted write cannot truncate it."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".trades.", suffix=".csv")
+    try:
+        with os.fdopen(fd, "w", newline="") as fh:
+            frame[TRADE_COLUMNS].to_csv(fh, index=False, lineterminator="\n")
+        os.replace(tmp, p)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def replace_session_trades(path, session_id, trades) -> pd.DataFrame:
+    """Persist one session's closed trades, leaving every other session's rows untouched."""
+    frame = load_trades(path)
+    others = frame[frame["session_id"] != session_id]
+    mine = pd.DataFrame(list(trades), columns=TRADE_COLUMNS)
+    if not mine.empty:
+        mine["session_id"] = session_id
+    out = pd.concat([others, mine], ignore_index=True)
+    out = out.sort_values(["session_id", "entry_ts"]).reset_index(drop=True)
+    _write_trades(path, out)
+    return out

@@ -275,3 +275,41 @@ class TestStop:
         assert s.decide("long") is False
         assert s.step() is False
         assert s.cursor == 0                     # no further reveal either
+
+
+class TestTradeStore:
+    def test_absent_file_loads_empty(self, tmp_path):
+        f = mb.load_trades(tmp_path / "nope.csv")
+        assert list(f.columns) == mb.TRADE_COLUMNS and f.empty
+
+    def test_roundtrip_scoped_by_session(self, tmp_path):
+        p = tmp_path / "trades.csv"
+        t = mb._make_trade("s1", 0.19, 1, 0, 1,
+                           _flat_bars([100.123456, 101.0]), "manual")
+        mb.replace_session_trades(p, "s1", [t])
+        mb.replace_session_trades(p, "s2", [dict(t, session_id="s2")])
+        got = mb.load_trades(p)
+        assert sorted(got["session_id"]) == ["s1", "s2"]
+        assert got.loc[got.session_id == "s1", "entry_px"].iloc[0] == pytest.approx(100.123456)
+
+    def test_replace_only_touches_one_session(self, tmp_path):
+        p = tmp_path / "trades.csv"
+        t1 = mb._make_trade("s1", 0.0, 1, 0, 1, _flat_bars([100, 101]), "manual")
+        t2 = mb._make_trade("s2", 0.0, 1, 0, 1, _flat_bars([100, 101]), "manual")
+        mb.replace_session_trades(p, "s1", [t1])
+        mb.replace_session_trades(p, "s2", [t2])
+        mb.replace_session_trades(p, "s1", [])      # undo everything in s1
+        got = mb.load_trades(p)
+        assert list(got["session_id"]) == ["s2"]
+
+    def test_no_temp_files_left(self, tmp_path):
+        p = tmp_path / "trades.csv"
+        mb.replace_session_trades(p, "s1", [
+            mb._make_trade("s1", 0.0, 1, 0, 1, _flat_bars([100, 101]), "manual")])
+        assert not list(tmp_path.glob(".*trades*")) and not list(tmp_path.glob("*.tmp"))
+
+    def test_malformed_refuses(self, tmp_path):
+        p = tmp_path / "trades.csv"
+        p.write_text("session_id,cost_per_side\ns1,0.19\n", encoding="utf-8")  # wrong schema
+        with pytest.raises(mb.MalformedTradesError):
+            mb.load_trades(p)

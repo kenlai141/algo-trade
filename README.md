@@ -35,8 +35,10 @@ open on its own, go to that address. To serve without launching a browser, drop 
 
 1. Enter a **Start** time (HKT, e.g. `2025-03-03 08:00`), pick a **Timeframe**
    (5m/15m/1h/1d) and a **Cost / side** in `$/oz` (default `0.19`, the COMEX MGC figure),
-   then press **Load / Start**. Bars before the start time are never revealed; the chart
-   keeps the most recent 160 revealed bars in view as you step forward.
+   then press **Load / Start**. The 300 bars before the start time are drawn as context, so
+   the session opens on real price action instead of a single candle. The view frames the
+   most recent 160 bars and the rest of that history is one pan to the left; none of it is
+   tradeable or priced into a result - every fill stays at the bar under the cursor.
 2. **Step ▶** reveals the next bar. **Long / Short / Flat** open, flip or close the single
    position at the bar you can currently see — no future bar is ever shown, so a decision
    can't use information it shouldn't have. Every fill is at the visible bar's close.

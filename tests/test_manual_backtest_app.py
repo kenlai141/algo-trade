@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 from bokeh.document import Document
 
+from alpharesearch import config
 from tests.conftest import synth_week_bars
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -76,6 +77,33 @@ class TestStartAndReplay:
         app._start(ctx)
         app._call(ctx, lambda s: s.step())
         assert len(ctx["bar_src"].data["open"]) == 2
+
+    def test_load_draws_history_before_the_start(self, ctx, app, monkeypatch):
+        # the fixture has 48 bars per day, so a start at 03-04 00:00 is bar 48 and has history
+        monkeypatch.setattr(config, "MANUAL_WARMUP_BARS", 6)
+        ctx["start_in"].value = "2025-03-04 00:00"
+        app._start(ctx)
+        assert ctx["session"].cursor == 48 and len(ctx["session"].visible) == 1
+        assert len(ctx["bar_src"].data["open"]) == 6 + 1      # warm-up + the start bar
+        app._call(ctx, lambda s: s.decide("long"))
+        assert ctx["session"].open["entry_i"] == 48           # warm-up is not tradeable
+        assert ctx["session"].open["entry_px"] == \
+            ctx["session"].bars["close"].iloc[48]
+
+    def test_the_view_frames_the_last_bars_not_the_whole_drawn_range(self, tmp_path, app):
+        # 300 warm-up bars are drawn, but the fitted window is the last MANUAL_LOOKBACK_BARS,
+        # so the chart never opens zoomed out over all of it
+        bars = synth_week_bars("2025-03-03", n_days=5, n_bars=288, start_hour=0)
+        ctx = app.init(Document(), bars=bars, trades_path=tmp_path / "trades.csv",
+                       session_path=tmp_path / "session.json")
+        ctx["start_in"].value = "2025-03-04 12:00"
+        app._start(ctx)
+        s = ctx["session"]
+        assert len(ctx["bar_src"].data["open"]) == len(s.plotted) \
+            == config.MANUAL_WARMUP_BARS + len(s.visible)
+        xr = ctx["fig"].x_range
+        bars_in_view = (xr.end - xr.start) / pd.Timedelta(minutes=5)
+        assert config.MANUAL_LOOKBACK_BARS < bars_in_view <= config.MANUAL_LOOKBACK_BARS * 1.05
 
     def test_a_round_trip_draws_two_markers_and_persists_a_trade(self, ctx, app):
         ctx["start_in"].value = "2025-03-03 00:00"

@@ -5,7 +5,8 @@ unit-testable without a server. Spec:
 docs/superpowers/specs/2026-12-10-manual-backtest-replay-design.md
 
 The one invariant: a session may read bars from its start up to the cursor and nothing
-beyond, and every fill is close[cursor]. That is what makes a manual replay honest.
+beyond, and every fill is close[cursor]. That is what makes a manual replay honest. History
+before the start may be *drawn* for context (`plotted`), but it is never priced or traded.
 """
 from __future__ import annotations
 
@@ -122,7 +123,22 @@ class ReplaySession:
 
     @property
     def visible(self) -> pd.DataFrame:
+        """The tradeable range: every bar revealed since the start, and nothing before it."""
         return self.bars.iloc[self.start_i:self.cursor + 1]
+
+    @property
+    def warm_i(self) -> int:
+        """First bar drawn for context. Derived, so a resumed session needs no extra state."""
+        return max(0, self.start_i - config.MANUAL_WARMUP_BARS)
+
+    @property
+    def plotted(self) -> pd.DataFrame:
+        """What the chart shows: `MANUAL_WARMUP_BARS` of history, then the revealed range.
+
+        Display only. Prices still come from `visible` and fills from `close[cursor]`, so the
+        warm-up can widen the eye-test but never the tradeable set.
+        """
+        return self.bars.iloc[self.warm_i:self.cursor + 1]
 
     @property
     def close(self) -> float:

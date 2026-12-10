@@ -127,7 +127,11 @@ MANUAL_DIR = str(ROOT / "manual_backtest")
 MANUAL_TRADES_PATH = str(ROOT / "manual_backtest" / "trades.csv")     # tracked
 MANUAL_SESSION_PATH = str(ROOT / "manual_backtest" / "session.json")  # git-ignored
 MANUAL_COST_DEFAULT = COST_PER_SIDE   # $0.19 / oz / side (COMEX MGC), editable per session
-MANUAL_LOOKBACK_BARS = 160            # initial revealed window width (bars)
+MANUAL_LOOKBACK_BARS = 160            # bars the fitted view holds as you step (display only)
+# Bars of history drawn before the start time. Purely display: a fill always happens at the
+# cursor, which never sits before the start, so showing the past leaks nothing and the session
+# does not open on a single candle.
+MANUAL_WARMUP_BARS = 300
 # tf label -> pandas resample rule passed to data.aggregate(); None keeps the raw M5 frame.
 MANUAL_TIMEFRAMES = {"5m": None, "15m": "15min", "1h": "1h", "1d": "1D"}
 # Reasons a manual trade can close.

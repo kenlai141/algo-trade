@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from alpharesearch import config
 from alpharesearch import manual_backtest as mb
 from tests.conftest import synth_week_bars
 
@@ -350,3 +351,99 @@ class TestResume:
         p = tmp_path / "session.json"
         p.write_text("{ this is not json", encoding="utf-8")
         assert mb.load_session(p) is None
+
+
+class TestWarmup:
+    """Bars before the start are drawn so the first decision has context.
+
+    They are display-only: `visible` stays the tradeable range, so a fill can never land
+    inside the warm-up. These tests shrink `MANUAL_WARMUP_BARS` to keep the frames small.
+    """
+
+    W = 8
+
+    def _session(self, frame, at=20, **kw):
+        return mb.ReplaySession(frame, str(frame.index[at]), cost_per_side=0.0, **kw)
+
+    def _short(self, monkeypatch, n=40, at=20, **kw):
+        monkeypatch.setattr(config, "MANUAL_WARMUP_BARS", self.W)
+        bars = _flat_bars([100.0 + i for i in range(n)])
+        return bars, self._session(bars, at=at, **kw)
+
+    def test_the_documented_warmup_is_300_bars(self):
+        assert config.MANUAL_WARMUP_BARS == 300
+        # context is meant to outlast the follow window, or the chart would start bare
+        assert config.MANUAL_WARMUP_BARS > config.MANUAL_LOOKBACK_BARS
+
+    def test_plotted_is_the_warmup_plus_every_revealed_bar(self, monkeypatch):
+        bars, s = self._short(monkeypatch)
+        assert len(s.visible) == 1                       # still exactly one tradeable bar
+        assert len(s.plotted) == self.W + 1
+        assert s.warm_i == s.cursor - self.W
+        assert list(s.plotted["close"]) == \
+            [float(bars["close"].iloc[i]) for i in range(s.warm_i, s.cursor + 1)]
+
+    def test_the_warmup_ends_exactly_where_trading_begins(self, monkeypatch):
+        bars, s = self._short(monkeypatch)
+        assert s.plotted.index[-1] == s.visible.index[0] == s.start_ts
+        assert s.plotted.index[0] == bars.index[s.start_i - self.W] < s.start_ts
+
+    def test_stepping_adds_to_both_ranges(self, monkeypatch):
+        _, s = self._short(monkeypatch)
+        s.step()
+        s.step()
+        assert len(s.visible) == 3
+        assert len(s.plotted) == self.W + 3
+        assert s.warm_i == s.start_i - self.W            # the warm-up itself never moves
+
+    def test_clamps_at_the_first_bar_when_the_start_is_early(self, monkeypatch):
+        _, s = self._short(monkeypatch, n=12, at=3)
+        assert s.warm_i == 0 and len(s.plotted) == 4     # 3 bars of history + the start bar
+        assert len(s.visible) == 1
+
+    def test_a_decision_never_fills_inside_the_warmup(self, monkeypatch):
+        bars, s = self._short(monkeypatch)
+        s.decide("long")
+        assert s.open["entry_i"] == s.cursor == s.start_i
+        assert s.open["entry_px"] == float(bars["close"].iloc[s.cursor])
+        s.step()
+        s.decide("flat")
+        assert s.trades[0]["bars_held"] == 1      # counted from the cursor, not the warm-up
+
+    def test_a_future_bar_cannot_reach_the_plot(self, monkeypatch):
+        bars, s = self._short(monkeypatch)
+        later = bars.copy()
+        later.iloc[s.cursor + 3, later.columns.get_loc("close")] = 9.0e4
+        assert list(self._session(later).plotted["close"]) == list(s.plotted["close"])
+
+    def test_a_warmup_bar_really_is_plotted(self, monkeypatch):
+        # The pair to the test above. Without it, "the future does not change `plotted`"
+        # could pass simply because the slice were empty or misaligned.
+        bars, s = self._short(monkeypatch)
+        past = bars.copy()
+        past.iloc[s.warm_i, past.columns.get_loc("close")] = 1.0
+        moved = self._session(past)
+        assert float(moved.plotted["close"].iloc[0]) == 1.0
+        assert len(moved.plotted) == len(s.plotted)
+
+    def test_a_resumed_session_draws_the_same_warmup(self, monkeypatch):
+        monkeypatch.setattr(config, "MANUAL_WARMUP_BARS", self.W)
+        bars = _flat_bars([100.0 + i for i in range(40)])
+        s = self._session(bars)
+        s.step()
+        state = {"session_id": s.session_id, "tf": s.tf, "cost_per_side": s.cost_per_side,
+                 "cursor": s.cursor, "start_i": s.start_i, "open": s.open, "ended": s.ended}
+        r = mb.ReplaySession.restore(bars, state, trades=[])
+        assert r.warm_i == s.warm_i
+        assert list(r.plotted["close"]) == list(s.plotted["close"])
+
+    def test_the_warmup_counts_bars_not_wall_clock(self, monkeypatch):
+        # a coarser timeframe keeps the same number of context bars, so it simply reaches
+        # further back in time: 300 bars of 1h is 300 hours, of 5m is 25 hours.
+        monkeypatch.setattr(config, "MANUAL_WARMUP_BARS", self.W)
+        bars = _flat_bars([100.0 + i for i in range(40 * 12)])      # 40h of 5m bars
+        s5 = self._session(bars, at=200)
+        sh = self._session(mb.resolve_timeframe(bars, "1h"), at=20)
+        assert len(s5.plotted) == len(sh.plotted) == self.W + 1
+        assert (sh.plotted.index[-1] - sh.plotted.index[0]) > \
+            (s5.plotted.index[-1] - s5.plotted.index[0])

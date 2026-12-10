@@ -200,7 +200,7 @@ def _render(ctx):
         for div in (ctx["bar_div"], ctx["pos_div"], ctx["stats_div"]):
             div.text = ""
         return
-    vis = s.visible
+    vis = s.plotted        # drawn range: the warm-up before the start, plus every revealed bar
     ctx["bar_src"].data = candle_data(vis)
     ctx["cursor"].location = s.bars.index[s.cursor] + BAR / 2
     ctx["cursor"].visible = True

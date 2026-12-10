@@ -227,11 +227,23 @@ pointer, zooming the view can never change a fill price. Panning left to re-insp
 but the revealed set only ever grows (no un-revealing) to keep replay honest.
 
 **View fitting.** On start and after every `step`, `x_range` is fit explicitly to the last
-`MANUAL_LOOKBACK_BARS` revealed bars so the newest (cursor) bar sits near the right edge —
+`MANUAL_LOOKBACK_BARS` drawn bars so the newest (cursor) bar sits near the right edge —
 the TradingView-replay feel — while earlier trades stay reachable by panning left. The
 annotator's lesson applies verbatim: assigning to a `DataRange1d` disables its auto-ranging
 for good, so the range is computed and set by hand (`_fit_view` pattern), never left to
 auto-range, and a NaN is never assigned.
+
+**Warm-up history.** A session that opens on the single bar at its start time asks for a
+decision with no context, so the chart also draws the `MANUAL_WARMUP_BARS` bars that precede
+the start (`ReplaySession.plotted` = `bars[warm_i : cursor+1]`, where `warm_i =
+max(0, start_i - MANUAL_WARMUP_BARS)`). This is display only and breaks no rule: those bars
+are in the past, `visible` still begins at `start_i`, and every fill remains
+`close[cursor]`, so no warm-up bar can be traded or priced into a return. `warm_i` is
+derived from `start_i`, which `session.json` already stores, so resuming needs no new field
+and an older cursor file still restores. The fitted window stays `MANUAL_LOOKBACK_BARS`, so
+the chart opens framed on the run-up to the start and the rest of the warm-up is one pan
+away; the number of bars in view is the same immediately before and after the start, which
+is why the first `Step` does not jump.
 
 ## 9. Failure handling summary
 
@@ -260,6 +272,13 @@ built from `conftest.synth_week_bars` (values pinned so fills are exact):
 - same-bar open+close is a 0-bar trade losing exactly its round-turn cost.
 - `undo` reverses the last decision and restores the prior position; repeated undo unwinds;
   undo with no history is a no-op.
+- warm-up: `plotted` is the `MANUAL_WARMUP_BARS` before the start plus every revealed bar,
+  while `visible` stays exactly the revealed range; `warm_i` clamps to 0 when the start is
+  early in the data; a decision still fills at `close[start_i]`, never inside the warm-up;
+  spiking a bar after the cursor leaves `plotted` unchanged, and the paired test spiking a
+  warm-up bar changes it, so the future test cannot pass on an empty slice; a resumed
+  session draws the same warm-up; the count is bars, not wall clock, so a coarser timeframe
+  simply reaches further back.
 - `stop` / end-of-data close the open position at the current close with the right
   `exit_reason`.
 - `summarize` matches hand-computed `win_rate`, `net_bps`, `avg_win_bps`, `avg_loss_bps`,
@@ -274,7 +293,9 @@ import-by-path harness):
 - `build_app` produces the candle renderers, the cursor rule, the entry/exit marker sources,
   and the three button groups.
 - buttons carry the right enabled flags before start, while live, and after stop.
-- `init(doc, bars=...)` with a start time sets the cursor and reveals exactly one bar.
+- `init(doc, bars=...)` with a start time sets the cursor and reveals exactly one bar, while
+  the candle source holds that bar plus the warm-up in front of it, and the fitted `x_range`
+  spans `MANUAL_LOOKBACK_BARS` rather than the whole drawn range.
 - importing the module does not read the 6 MB CSV (the `curdoc().session_context is None`
   guard), so the test suite stays fast.
 
@@ -288,7 +309,8 @@ MANUAL_DIR                = str(ROOT / "manual_backtest")
 MANUAL_TRADES_PATH        = str(ROOT / "manual_backtest" / "trades.csv")   # tracked
 MANUAL_SESSION_PATH       = str(ROOT / "manual_backtest" / "session.json") # git-ignored
 MANUAL_COST_DEFAULT       = COST_PER_SIDE          # $0.19 / oz / side (MGC)
-MANUAL_LOOKBACK_BARS      = 160                    # initial revealed window width
+MANUAL_LOOKBACK_BARS      = 160                    # bars the fitted view holds (display only)
+MANUAL_WARMUP_BARS        = 300                    # bars of history drawn before the start
 MANUAL_TIMEFRAMES         = {"5m": None, "15m": "15min", "1h": "1h", "1d": "1D"}
 ```
 
@@ -297,7 +319,6 @@ MANUAL_TIMEFRAMES         = {"5m": None, "15m": "15min", "1h": "1h", "1d": "1D"}
 
 ## 12. Future (explicitly not now)
 
-Auto-play at a fixed speed; a scrolling follow-window; marking discretionary levels on the
-replay chart; importing an `order_backtest` run as a reference overlay; and multi-symbol /
-arbitrary-CSV loading. Each is a clean extension once the core replay loop, trade model, and
-CSV store are proven.
+Auto-play at a fixed speed; marking discretionary levels on the replay chart; importing an
+`order_backtest` run as a reference overlay; and multi-symbol / arbitrary-CSV loading. Each
+is a clean extension once the core replay loop, trade model, and CSV store are proven.

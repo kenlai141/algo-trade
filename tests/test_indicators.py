@@ -165,3 +165,39 @@ class TestSettings:
         items = [{"id": "ema", "params": {"period": 5}}, {"id": "gone", "params": {}}]
         kept, skipped = IND.prune(items)
         assert [k["id"] for k in kept] == ["ema"] and skipped == ["gone"]
+
+
+class TestExtensible:
+    def test_a_two_param_multi_series_pane_indicator_needs_no_app_change(self):
+        """MACD-shaped: three params, three series, its own pane. Nothing in the app knows
+        about it, and nothing in the registry either - it is just data."""
+        ind = IND.Indicator(
+            id="_two", label="TwoLine", kind="pane",
+            params=(IND.Param("fast", "fast", 12, 2, 100),
+                    IND.Param("slow", "slow", 26, 3, 300)),
+            compute=lambda bars, fast, slow: {
+                "fast": IND.ema(bars["close"], fast),
+                "slow": IND.ema(bars["close"], slow)},
+            series=("fast", "slow"))
+        IND.register(ind)
+        try:
+            params = IND.parse_params(ind, {"fast": "12", "slow": "26"})
+            out = IND.render_frame(zigzag_bars(120), ind, params, warm_i=0, cursor=119)
+            assert set(out) == {"x", "fast", "slow"}
+            assert len(out["fast"]) == len(out["slow"]) == len(out["x"]) == 120
+            assert IND.get("_two").kind == "pane"
+        finally:
+            IND.INDICATORS.pop("_two", None)
+
+    def test_registering_rejects_a_kind_that_is_not_overlay_or_pane(self):
+        with pytest.raises(ValueError, match="kind"):
+            IND.register(IND.Indicator(
+                id="_bad", label="Bad", kind="background",
+                params=(IND.Param("p", "p", 1, 1, 10),),
+                compute=lambda bars, p: {"y": bars["close"] * 0}))
+
+    def test_registering_rejects_an_indicator_with_nothing_to_configure(self):
+        with pytest.raises(ValueError, match="parameters"):
+            IND.register(IND.Indicator(
+                id="_noparam", label="None", kind="overlay", params=(),
+                compute=lambda bars: {"y": bars["close"]}))

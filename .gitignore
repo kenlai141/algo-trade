@@ -19,3 +19,7 @@ data_cache/
 # Annotator session state: which weeks the rotation still owes. The levels themselves
 # (annotations/drawn_levels.csv) ARE tracked - they are hand-drawn data, not a cache.
 annotations/week_queue.json
+
+# Manual-backtest replay session state: the resumable cursor + open position. The closed
+# trades themselves (manual_backtest/trades.csv) ARE tracked - they are hand-made results.
+manual_backtest/session.json

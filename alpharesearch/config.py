@@ -120,3 +120,15 @@ LEVEL_SANDBOX_PCT = 0.10     # a click further than this fraction of the week ra
 DELETE_TOL_PCT = 0.004       # a click within this fraction of a level deletes it
 # A level is a hairline, so a press counts as a grab within this many pixels of it.
 LEVEL_GRAB_TOL_PX = 6
+
+# ---------------------------------------------------------- manual backtest replay
+# See docs/superpowers/specs/2026-12-10-manual-backtest-replay-design.md
+MANUAL_DIR = str(ROOT / "manual_backtest")
+MANUAL_TRADES_PATH = str(ROOT / "manual_backtest" / "trades.csv")     # tracked
+MANUAL_SESSION_PATH = str(ROOT / "manual_backtest" / "session.json")  # git-ignored
+MANUAL_COST_DEFAULT = COST_PER_SIDE   # $0.19 / oz / side (COMEX MGC), editable per session
+MANUAL_LOOKBACK_BARS = 160            # initial revealed window width (bars)
+# tf label -> pandas resample rule passed to data.aggregate(); None keeps the raw M5 frame.
+MANUAL_TIMEFRAMES = {"5m": None, "15m": "15min", "1h": "1h", "1d": "1D"}
+# Reasons a manual trade can close.
+MANUAL_EXIT_REASONS = ("manual", "flip", "session_end", "end_of_data")

@@ -81,9 +81,17 @@ def inversion_position(dist: pd.Series, slope: pd.Series, K: float = 2.0) -> pd.
 
 
 # ---------------------------------------------------------------- Stage 2 position grid
-def _round_turn_return(close: pd.Series, cost_mult: float = 1.0) -> float:
-    """One round-turn cost expressed in log-return units, at the sample's mean price."""
-    return float(config.COST_ROUNDTURN * cost_mult / pd.Series(close).mean())
+def _round_turn_label_cost(bars: pd.DataFrame, cost_mult: float = 1.0) -> pd.Series:
+    """One round-turn cost in the LABEL's units (dollars per ATR), as a per-bar series.
+
+    data.make_labels targets ATR units via data.label_scale, so the hurdle must be
+    COST_ROUNDTURN / label_scale - the same conversion as make_signal(scale=...) and
+    conditional_ev_curves. Keeping it per-bar matters: ATR drifts with volatility, so a
+    single scalar (the old dollar/mean-price route) understates the hurdle ~1000x (the
+    sample-median price/ATR; per-bar it spans ~80x to ~4500x) next to
+    an ATR-unit EV. ATR warm-up NaNs inherit to the early bars; every mask that nets this
+    cost already requires a non-NaN label, which implies a non-NaN scale."""
+    return config.COST_ROUNDTURN * cost_mult / D.label_scale(bars)
 
 
 def position_ev_grid(bars: pd.DataFrame, feats: pd.DataFrame, labels: pd.DataFrame,
@@ -98,11 +106,14 @@ def position_ev_grid(bars: pd.DataFrame, feats: pd.DataFrame, labels: pd.DataFra
     holds without re-implementing it here. ``count_trials`` increments ``config.TRIALS`` once
     per *scored* cell (a cell below ``min_trades`` is skipped and must not inflate the trial
     count, or the Deflated Sharpe is deflated against a fiction).
+
+    The ``*_bps`` columns are 1e4 x label units (per-myriad-of-ATR, not price bps); the cell
+    cost is the mean per-bar ATR-unit hurdle over the bars the cell actually trades.
     """
     hours = list(hours) if hours is not None else sorted(
         int(x) for x in pd.Series(bars["hour"]).dropna().unique())
     horizons = list(horizons) if horizons is not None else list(config.HORIZONS)
-    cost_bps = _round_turn_return(bars["close"], cost_mult) * 1e4
+    cost = _round_turn_label_cost(bars, cost_mult)
     dist = feats[DIST_COL]
     slope = feats[SLOPE_COL]
     hour = pd.Series(bars["hour"])
@@ -120,6 +131,7 @@ def position_ev_grid(bars: pd.DataFrame, feats: pd.DataFrame, labels: pd.DataFra
                 if n < min_trades:
                     continue
                 gross = float(prod[m].mean()) * 1e4
+                cost_bps = float(cost[m].mean()) * 1e4
                 rows.append({"K_atr": float(K), "horizon": h, "entry_hour": int(hr),
                              "n_trades": n, "ev_gross_bps": gross,
                              "cost_bps": cost_bps, "ev_net_bps": gross - cost_bps,
@@ -186,10 +198,14 @@ def ev_by_distance_band(bars, feats, labels, horizons=None, hours=None, min_n=20
 
 def conditional_ev_curves(bars, feats, labels, horizons=None, n_bins=30):
     """Scale-drift-robust companion to the fixed bands: EV by signal *percentile* via the
-    framework's own `signals.conditional_ev` (cost in per-bar return units)."""
+    framework's own `signals.conditional_ev`. The labels are ATR units (data.make_labels),
+    so the cost hurdle is the dollar round-turn divided by the label's own normaliser
+    (`data.label_scale`), not by price - the same `make_signal(scale=...)` convention. A
+    price-converted cost would sit ~1000x below an ATR-unit EV (sample-median price/ATR)
+    and look free to clear."""
     horizons = list(horizons) if horizons is not None else list(config.HORIZONS)
     dist = feats[DIST_COL]
-    cost = S.cost_in_returns(bars["close"])
+    cost = (config.COST_ROUNDTURN / D.label_scale(bars)).rename(None)
     parts = []
     for h in horizons:
         col = f"label_{h}"
@@ -234,7 +250,7 @@ def cell_controls(bars, feats, labels, K, horizon, entry_hour, cost_mult=1.0):
     day = pd.Series(bars["trading_day"], index=pos.index)
     sel = (hour == entry_hour) & pos.notna() & lab.notna()
     p, y, d = pos[sel], lab[sel], day[sel]
-    cost_bps = _round_turn_return(bars["close"], cost_mult) * 1e4
+    cost_bps = float(_round_turn_label_cost(bars, cost_mult)[sel].mean()) * 1e4
     placebo = E.placebo_ic(p, y, d)
     wsign, wfolds = walk_forward_sign_consistency(bars, feats, labels, K, horizon)
     inv_ev = float((inv[sel] * y).mean() * 1e4) - cost_bps if int(sel.sum()) else np.nan

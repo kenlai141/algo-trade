@@ -550,8 +550,28 @@ def test_make_signal_refuses_a_price_that_stops_short_of_the_score(feats, labels
     was calibrated against a hurdle it never faced."""
     lab = labels["label_15m"].reindex(feats.index)
     long_lab = lab.reindex(small.index.union(feats.index)).ffill()
-    with pytest.raises(ValueError, match="price does not cover"):
+    with pytest.raises(ValueError, match="does not cover"):
         make_signal(feats, long_lab, small["close"], "rsi_14")
+
+
+def test_make_signal_scale_nets_cost_in_label_units(rng, small):
+    """ATR-unit labels must be netted against a dollar-per-ATR hurdle, not the legacy
+    price-converted one: $0.38 over a $3,000 price is ~1e-4 of a label whose whole scale
+    is ATR, so the search would treat the cost as free and cut far too loose."""
+    idx = small.index[:40000]
+    lab = pd.Series(rng.standard_normal(len(idx)) * 0.01, index=idx)
+    score = pd.Series(lab * 30 + rng.standard_normal(len(idx)) * 0.01, index=idx)
+    f = pd.DataFrame({"planted": score})
+    price = small["close"].reindex(idx)
+    # legacy path: the price-converted hurdle is negligible against the planted edge
+    traded = make_signal(f, lab, price, "planted", transform="raw")
+    assert traded["position"].abs().sum() > 0
+    # unit scale: the raw $0.38 round-turn IS the hurdle in label units, far above any
+    # O(0.01) EV tail, so no cut may survive
+    flat = make_signal(f, lab, price, "planted", transform="raw",
+                       scale=pd.Series(1.0, index=idx))
+    assert np.isnan(flat["threshold"].iloc[0]) and np.isnan(flat["threshold_lo"].iloc[0])
+    assert flat["position"].abs().sum() == 0.0
 
 
 def test_make_signal_trades_a_negatively_predictive_feature(rng, small):

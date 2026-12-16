@@ -57,6 +57,16 @@ HORIZONS: dict[str, int] = {"5m": 1, "10m": 2, "15m": 3, "30m": 6, "60m": 12}
 PRIMARY_HORIZON = "15m"
 MAX_HORIZON_BARS = max(HORIZONS.values())
 
+# ---------------------------------------------------------------------- labels
+# Normaliser for the supervised label: data.make_labels divides the forward open->open
+# dollar difference by ATR(LABEL_ATR_N) frozen one bar before the signal bar
+# (data.label_scale). MGC P&L is additive in $/oz against a fixed dollar cost stack, but
+# a raw $ difference grows ~3x in scale as the price level doubles across the sample; the
+# ATR divide keeps the target scale stationary without a rolling-sample-sigma leak, and
+# the one-bar shift keeps the normaliser knowable at decision time. See
+# notebooks/10_stationarity_demo.ipynb sections C-E for the measurement.
+LABEL_ATR_N = 14
+
 # ------------------------------------------------------------------ intraday rule
 # Nothing is HELD over the last 6 bars (30 min) of a day: `backtest` forces the position
 # level to zero there, so this is both a no-new-entries rule and an early exit. Enforcing

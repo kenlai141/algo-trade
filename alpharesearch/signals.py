@@ -92,6 +92,14 @@ def conditional_ev(sig: pd.Series, label: pd.Series, cost: float | pd.Series,
 
     `cost` is a scalar or a per-bar series in return units, aligned to `sig`.
 
+    All `*_bps` columns are 1e4 x (label units): with ATR-unit labels from
+    data.make_labels they are per-myriad-of-ATR, not basis points of price. The
+    arithmetic is unit-agnostic as long as `cost` is converted through the label's
+    own normaliser (make_signal's `scale`); mixing a price-converted cost with
+    ATR-unit labels understates the hurdle ~1000x at the sample median (the $/ATR
+    vs $/price divide is price/ATR itself: ~80x on the widest-ATR bars, thousands on
+    the tightest).
+
     `ev_gross_stderr` is the plain iid standard error within a bin. It is *not* HAC and
     ignores label overlap, so it understates the true interval; the honest significance
     test on a cut is the cluster bootstrap inside `curve_threshold`, and this column is
@@ -444,7 +452,12 @@ def cost_in_returns(price: pd.Series, multiplier: float = 1.0) -> pd.Series:
     """Turn the USD round-turn cost into log-return units so it is comparable to a
     label. Price roughly doubles across this sample, so a fixed USD cost is a
     *shrinking* fraction of price; a single scalar would overstate the late-sample
-    hurdle and understate the early one."""
+    hurdle and understate the early one.
+
+    Legacy unit path: data.make_labels now yields ATR-unit labels, whose matching
+    hurdle is `COST_ROUNDTURN / scale` with `scale = data.label_scale(bars)` - see
+    `make_signal(scale=...)`. Use this only for return-unit targets (E.backtest).
+    """
     return (config.COST_ROUNDTURN * multiplier) / price
 
 
@@ -455,6 +468,7 @@ def make_signal(feats: pd.DataFrame, label: pd.Series, price: pd.Series,
                 gate_values: tuple[str, ...] = (),
                 n_bins: int = 50, min_tail_n: int = 500, band_bins: int = 4,
                 day: pd.Series | None = None,
+                scale: pd.Series | None = None,
                 calib_end=None) -> pd.DataFrame:
     """One fully specified hypothesis: feature -> normalised score -> position.
 
@@ -480,18 +494,27 @@ def make_signal(feats: pd.DataFrame, label: pd.Series, price: pd.Series,
     because a convention is what someone forgets at 2am.
 
     `day` is forwarded to the cluster bootstrap; without it the block fallback is used.
+
+    `scale` is the label's normaliser (data.label_scale). The threshold search nets
+    `E[label | region] - cost`, so the hurdle must be in the LABEL's units: pass
+    `scale=...` for ATR-unit labels from data.make_labels (cost becomes
+    COST_ROUNDTURN/scale, a dollar-per-ATR hurdle), and leave it None only for
+    return-unit targets, where the legacy `price` conversion applies.
     """
     raw = normalise(feats[feature], transform, window)
     if gate is not None and gate_values:
         raw = raw.where(gate.isin(list(gate_values)))
-    cost = cost_in_returns(price, cost_mult)
+    cost = ((config.COST_ROUNDTURN * cost_mult / scale).rename(None)
+            if scale is not None else cost_in_returns(price, cost_mult))
     lab = label.loc[:calib_end] if calib_end is not None else label
     # a price series that stops short of the feature frame used to be papered over by taking
-    # a median: the bars it never covered were calibrated against a hurdle they never faced
-    gaps = int(cost.reindex(lab.index).isna().sum())
+    # a median: the bars it never covered were calibrated against a hurdle they never faced.
+    # Only bars with a usable label need a hurdle - label warm-up NaNs (ATR window) carry no
+    # calibration evidence, so their cost NaNs are expected, not a coverage failure.
+    gaps = int((cost.reindex(lab.index).isna() & lab.notna()).sum())
     if gaps:
-        raise ValueError(f"price does not cover {gaps} of {len(lab)} calibration bars; align "
-                         "price to the feature frame (or slice feats to price.index) so the "
+        raise ValueError(f"price/scale does not cover {gaps} of {len(lab)} calibration bars; "
+                         "align it to the feature frame (or slice feats to price.index) so the "
                          "cost hurdle is the one these bars actually traded")
     raw_tr = raw.loc[lab.index]
     cost_tr = cost.reindex(lab.index)

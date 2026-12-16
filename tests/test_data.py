@@ -88,11 +88,36 @@ def test_labels_are_intraday_truncated(bars):
 
 
 def test_labels_match_manual_computation(bars):
+    """Spot-check the ATR-unit formula on a mid-sample bar: dollar open->open
+    difference over the ATR frozen one bar BEFORE the signal bar."""
+    from alpharesearch import market_structure as MS
     lab = make_labels(bars, {"15m": 3})
     i = 5000
     if bars["trading_day"].iloc[i] == bars["trading_day"].iloc[i + 4]:
-        expected = np.log(bars["open"].iloc[i + 4] / bars["open"].iloc[i + 1])
+        atr = MS.atr(bars, n=config.LABEL_ATR_N)
+        expected = ((bars["open"].iloc[i + 4] - bars["open"].iloc[i + 1])
+                    / atr.iloc[i - 1])
         assert np.isclose(lab["label_15m"].iloc[i], expected)
+
+
+def test_labels_are_atr_units_not_log_returns(bars):
+    """A 15m log return on this sample has a median |value| near 2e-4 and the raw
+    dollar difference near ~5 $/oz; the ATR-unit label sits at O(0.5). Guards against
+    silently reverting the normaliser, which every cost-vs-EV comparison downstream is
+    scaled against."""
+    lab = make_labels(bars, {"15m": 3})["label_15m"]
+    med = float(lab.abs().median())
+    assert 0.05 < med < 5.0
+
+
+def test_label_scale_warms_up_nan_not_unnormalised(bars):
+    """The ATR normaliser needs LABEL_ATR_N bars plus the shift(1): the first
+    LABEL_ATR_N + 1 labels must be NaN rather than a division by a partial ATR."""
+    from alpharesearch.data import label_scale
+    lab = make_labels(bars, {"15m": 3})["label_15m"]
+    assert lab.iloc[:config.LABEL_ATR_N].isna().all()
+    assert label_scale(bars).iloc[:config.LABEL_ATR_N].isna().all()
+    assert np.isfinite(lab.iloc[config.LABEL_ATR_N + 500])  # populated just after the warm-up
 
 
 def test_labels_present_but_not_last_bars(bars):

@@ -73,7 +73,8 @@ def select_feature_columns(columns, *, kept=None, specs=None) -> list[str]:
 
 
 def make_target(bars: pd.DataFrame, horizon: str = "60m") -> pd.Series:
-    """Forward open->open log return over the M5 grid, same-day truncated (data.make_labels)."""
+    """Forward open->open $ difference in ATR units over the M5 grid, same-day truncated
+    (data.make_labels). Regression on this target predicts dollar moves per unit of risk."""
     if horizon not in LABEL_HORIZONS:
         raise ValueError(f"horizon must be one of {sorted(LABEL_HORIZONS)}, got {horizon!r}")
     return D.make_labels(bars, LABEL_HORIZONS)[f"label_{horizon}"]
@@ -274,10 +275,20 @@ def book(bars: pd.DataFrame, X: pd.DataFrame, y: pd.Series, *, k: float,
     on permuted targets (leakage null). Each is a distinct control, never a re-fit on test."""
     fold_kw = fold_kw or {}
     ct_kw = dict(ct_kw or {})
-    price = float(np.nanmean(bars["close"].to_numpy(float)))
-    cost = 2.0 * config.COST_PER_SIDE * cost_mult / price          # round turn, log-return units
+    # the hurdle is netted against y, which make_target yields in ATR units
+    # (data.make_labels), so the round turn converts through the label's own normaliser -
+    # the make_signal(scale=...) / ema250_regime_study._round_turn_label_cost convention.
+    # The bracket trades below stay in log-return units: that is realised price P&L.
+    cost = config.COST_ROUNDTURN * cost_mult / D.label_scale(bars)  # $/ATR, per-bar series
     if shuffle:
-        y = pd.Series(np.random.default_rng(seed).permuted(y.to_numpy()), index=y.index)
+        # permute only the finite targets, keeping the NaN mask (warm-up + same-day truncation):
+        # scattering NaNs would land labels on the cost's ATR warm-up bars (which _cost_vector
+        # correctly rejects) and would silently change the null's coverage vs the real fit.
+        rng = np.random.default_rng(seed)
+        yv = np.array(y, dtype=float)      # writable copy; to_numpy can hand back a view
+        ok = np.isfinite(yv)
+        yv[ok] = rng.permuted(yv[ok])
+        y = pd.Series(yv, index=y.index)
 
     parts = []
     for f, test, ref in model_folds(bars, X, y, seed=seed, **fold_kw):

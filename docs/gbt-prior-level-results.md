@@ -1,10 +1,23 @@
 # GBT Prior-Level Signal Baseline — Negative Finding (2026-12-07)
 
-**Status:** Accepted null result. A gradient-boosted tree trained on the full stationary feature
+**Status:** Accepted null result (numbers refreshed 2026-12-16, see revision note below). A
+gradient-boosted tree trained on the full stationary feature
 frame — including the eight new prior-high/prior-low level and velocity columns — carries **no
-positive expected value** on XAUUSD M5 net of MGC cost under the universal 3×ATR(300) bracket. The
-model does not beat its own shuffled-label null, and the mode-inversion control *out-signs* it: the
-learned direction is not just absent, it is mildly backwards.
+positive expected value separable from noise** on XAUUSD M5 net of MGC cost under the universal
+3×ATR(300) bracket. The primary/k2 edge (+0.39 bps) does not beat its own shuffled-label null
+(+0.49 bps) — the decisive failure. Unlike the original run, the mode-inversion control no longer
+*out-signs* it (−1.13 bps against the real book's +0.39): the learned direction is not backwards,
+it simply fails to separate from a retrain on permuted targets.
+
+> **2026-12-16 revision.** Production labels moved to ATR units
+> (`data.make_labels`: $ difference ÷ shifted ATR(14)), and this study's hurdle calibration had
+> been netting a *price*-converted cost round turn ($/price) against those ATR-unit labels — a
+> ~1000× understatement at the sample median (the $/ATR vs $/price divide is price/ATR itself).
+> `book()` now nets `COST_ROUNDTURN / label_scale(bars)` when calibrating the `curve_threshold`
+> hurdle (bracket-trade EV itself stays log-return price P&L, $/oz → bps as before), and the
+> shuffled null permutes only finite ATR-unit targets, preserving the label warm-up NaN mask.
+> Verdict unchanged (`supported = False`); the *shape* of the failure changed — see Results.
+
 Design: [gbt-prior-level-signal-design.md](superpowers/specs/2026-12-06-gbt-prior-level-signal-design.md) ·
 Runner: [`scripts/gbt_signal_study.py`](../scripts/gbt_signal_study.py) ·
 Tests: [`tests/test_gbt_signal_study.py`](../tests/test_gbt_signal_study.py)
@@ -22,50 +35,52 @@ are implemented verbatim in the runner — not restated here.
 | Data       | `data_cache/bars.parquet` — 132,671 bars, 491 trading days, XAUUSD M5 (naive HKT)                                                                                              |
 | Model      | `HistGradientBoostingRegressor`, fixed hyperparameters (no search), `early_stopping` on a tail slice of the **train** window only                                              |
 | X          | 110 stationarity-kept registry columns (`SPECS` declares 111; `or_width_atr` gated out). Selected from `SPECS ∩ kept`, never the parquet frame wholesale (`datetime` excluded) |
-| y          | `label_60m` = forward open→open log return over 12 M5 bars, same-day truncated; `LABEL_HORIZONS = {30m, 60m, 120m}`                                                            |
+| y          | `label_60m` = forward open→$-difference over 12 M5 bars in **ATR units** (÷ shifted `ATR(14)`, `data.make_labels`), same-day truncated; `LABEL_HORIZONS = {30m, 60m, 120m}`  |
 | Score      | out-of-fold prediction, z-scored on the **train** window only                                                                                                                  |
 | Trigger    | long above / short below a `signals.curve_threshold` hurdle fitted with `calib_end =` last training bar (traded segment never seen)                                            |
 | Risk       | 1R = `3 × ATR(300)` frozen at entry (identical to the continuation/ICT studies)                                                                                                |
 | Exit       | target = `entry ± k·R`, k ∈ {2, 3}; stop = `entry ∓ 1R`; **stop checked before target**; flat at day end; no entry within `FLAT_BUFFER_BARS = 6`                               |
-| Cost       | `COST_PER_SIDE` = $0.19/oz per side; net EV in bps (log space); re-checked at `COST_STRESS_MULT = 2×`                                                                          |
-| Controls   | shuffled-label null (retrain on permuted targets) · mode-inversion (mirror the side)                                                                                           |
+| Cost       | `COST_PER_SIDE` = $0.19/oz per side; net EV in bps of price (log space, bracket P&L); hurdle calibration nets $/ATR (`COST_ROUNDTURN / label_scale`); re-checked at `COST_STRESS_MULT = 2×` |
+| Controls   | shuffled-label null (retrain on targets permuted over the finite ATR-unit values, NaN mask kept) · mode-inversion (mirror the side)                                             |
 | Validation | 6-fold purged walk-forward EV sign-consistency (`STABILITY_MIN_SIGN_CONSISTENCY = 0.60`) + Deflated Sharpe (`> 0.5`) at `config.TRIALS = 2`                                    |
 
-## Results (`scripts/gbt_signal_study.py`)
+## Results (`scripts/gbt_signal_study.py`, refreshed 2026-12-16; raw dump `data_cache/_gbt_atr_unit_run.json`)
 
 **Reward grid (primary = 60m, both sides, 1× cost):**
 
 | Cut          | n     | EV net (bps) | target-reach | avg R   | median hold | flat share |
 |--------------|-------|--------------|--------------|---------|-------------|------------|
-| primary/k2   | 2,919 | **−1.71**    | 0.270        | −0.063  | 21          | 0.116      |
-| primary/k3   | 2,173 | **−2.08**    | 0.169        | −0.069  | 26          | 0.164      |
+| primary/k2   | 3,176 | **+0.39**    | 0.288        | −0.011  | 22          | 0.116      |
+| primary/k3   | 2,349 | **−0.48**    | 0.181        | −0.032  | 27          | 0.161      |
 
 **Matched controls (k=2):**
 
 | Cut                      | n     | EV net (bps) | target-reach | avg R  | median hold |
 |--------------------------|-------|--------------|--------------|--------|-------------|
-| primary/k2 (real)        | 2,919 | −1.71        | 0.270        | −0.063 | 21          |
-| inversion (C1)           | 2,941 | **−0.72**    | 0.287        | −0.017 | 20          |
-| shuffled-label null (C2) | 3,170 | **−1.39**    | 0.271        | −0.060 | 21          |
+| primary/k2 (real)        | 3,176 | +0.39        | 0.288        | −0.011 | 22          |
+| inversion (C1)           | 3,224 | **−1.13**    | 0.282        | −0.033 | 21          |
+| shuffled-label null (C2) | 3,146 | **+0.49**    | 0.287        | −0.004 | 21          |
 
-Cost stress on the headline: **−2.86 bps** at 2× cost. Deflated-Sharpe detail: trade-Sharpe −0.032,
-**DSR 0.0125** at 2 honest trials; fold EV sign-consistency **0.833 over 6 folds**.
+Cost stress on the headline: **−0.55 bps** at 2× cost. Deflated-Sharpe detail: trade-Sharpe +0.0074,
+**DSR 0.4597** at 2 honest trials; fold EV sign-consistency **0.5 over 6 folds**.
 
-Per-side (transparency, not a gate): primary/k2/long = −2.13 bps (1,467), primary/k2/short = −1.28 bps (1,452).
+Per-side (transparency, not a gate): primary/k2/long = −0.46 bps (1,809), primary/k2/short = +1.51 bps (1,367).
 
 **Verdict: `supported = False`** — failing clauses (each derived from the numbers above):
 
-1. **Primary EV:** −1.71 bps at k=2, −2.08 bps at k=3 — not positive at either reward multiple.
-2. **Cost stress:** −2.86 bps at 2× cost — the negative EV is not a thin edge cost could preserve.
-3. **Deflated Sharpe:** 0.0125 (trade-Sharpe −0.032) — under 0.5, and deflation is barely engaged at
-   only 2 trials, so this is a genuinely flat result, not a heavily-penalised one.
-4. **Mode-inversion (C1):** trading *against* the model (−0.72 bps) loses **less** than trading with
-   it (−1.71 bps) — the learned sign is backwards, not merely weak.
-5. **Shuffled-label null (C2):** the real signal (−1.71 bps) does **not** beat retraining on permuted
-   targets (−1.39 bps) — this study's most important control fails outright: no learned edge
-   separates from noise.
-6. Fold EV sign-consistency (0.833 over 6 folds) nominally clears 0.60 — but only as agreement on a
-   **negative** number across folds; the model is reliably wrong, not intermittently right.
+1. **Shuffled-label null (C2):** the real signal (+0.39 bps) does **not** beat retraining on permuted
+   targets (+0.49 bps) — this study's most important control fails: no learned edge separates from
+   noise. This alone is decisive; everything else is detail.
+2. **Primary EV:** +0.39 bps at k=2 is inside the noise band above, and k=3 is negative (−0.48) —
+   not robustly positive at either reward multiple.
+3. **Cost stress:** −0.55 bps at 2× cost — even the k=2 number is not a thin edge cost could preserve.
+4. **Deflated Sharpe:** 0.4597 (trade-Sharpe 0.0074) — under 0.5, and barely deflated at only 2
+   trials, so this is a genuinely flat result, not a heavily-penalised one.
+5. Fold EV sign-consistency 0.5 over 6 folds — under the 0.60 gate: the sign itself is a coin flip
+   across windows.
+
+(The mode-inversion clause now **passes**: the mirror book at −1.13 bps is worse than the real book
+at +0.39 — the 2026-12-07 "backwards sign" finding was a units artefact, not a property of the data.)
 
 ## Interpretation
 
@@ -74,13 +89,15 @@ Per-side (transparency, not a gate): primary/k2/long = −2.13 bps (1,467), prim
    model was built to rediscover. At 60m on the full frame it does not reappear: the level columns
    are diluted across 110 mostly-momentum/trend features already shown null elsewhere in the repo,
    and the day-end-capped bracket does not hold the continuation long enough to pay for the stop.
-2. **It is worse than a coin flip, not a near-miss.** Both decisive controls fail *backwards* —
-   the inversion book beats the real book, and the shuffled-label book ties it. This is not a real
-   edge trimmed to zero by cost; it is the absence of one, with a slight negative tilt the model
-   confidently fitted to sample noise.
-3. **No horizon/direction rescue.** Both k (2 and 3) lose, both sides lose, and the stressed and
-   undeflated EVs point the same way. Nothing here is a directional carve waiting for the right
-   filter — the whole battery is coherently null.
+2. **A clean null, not a backwards signal.** With the hurdle cost netted in the label's own units,
+   the real book beats its inversion (+0.39 vs −1.13 bps) but the shuffled-label book beats it right
+   back (+0.49): the small k=2 tilt is a property of the bracket harness, present in the noise
+   control too. The original run's "mildly backwards" framing was an artefact of the ~1000×
+   understated cost hurdle distorting the calibrated threshold, not something the market was doing.
+3. **No horizon/direction rescue.** k=3 loses, the long side loses, the stressed EV is negative and
+   fold sign-consistency is 0.5. The short-side +1.51 bps (1,367 trades) sits inside the ±0.5 bps
+   real-vs-null spread and is not a carve worth a new pre-registered trial — the whole battery is
+   coherently null.
 4. **Harness integrity.** Every guard matched prior studies and is covered by a test: strictly-causal
    prior-day levels, `open[t+1]` entry, stop-before-target worst case, day-end flat with buffer, folds
    that keep train strictly before test (purge + embargo), standardisation on train statistics only,

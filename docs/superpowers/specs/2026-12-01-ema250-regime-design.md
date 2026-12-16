@@ -2,6 +2,10 @@
 
 **Status:** approved definition, awaiting spec review → then implementation plan.
 **Date:** 2026-12-01
+**Amendment (2026-12-16):** the cost/EV definitions in §4–§7 were updated after
+`data.make_labels` switched to ATR-unit dollar differences (docs/data_model.md §5) —
+matching the re-executed study script and `notebooks/07_ema250_displacement_regime.ipynb`.
+The rest of the text is the original approved design.
 **Instrument / feed:** XAUUSD M5 (naive HKT), the repo's standard `bars` frame.
 **Scope:** adds two EMA250 features to the *tested* feature pipeline and defines the
 single two-stage experiment that decides whether the displacement-regime edge is real.
@@ -38,10 +42,10 @@ Deliberately **fixed by prior conversation** (not re-litigated here):
 Two declared columns, added to `SPECS` (family, formula) and produced by the existing family
 builders. Both use `adjust=False` EWM so the central truncation/mutation leak tests hold exactly.
 
-| Name              | Family           | Formula                              | Builder          |
-|-------------------|------------------|--------------------------------------|------------------|
-| `dist_ema_250_atr`| `mean_reversion` | `(close - EMA250) / ATR14`           | `_mean_reversion`|
-| `ema250_slope`    | `trend`          | `(EMA250 - EMA250[-12]) / ATR14`     | `_trend`         |
+| Name               | Family           | Formula                          | Builder           |
+|--------------------|------------------|----------------------------------|-------------------|
+| `dist_ema_250_atr` | `mean_reversion` | `(close - EMA250) / ATR14`       | `_mean_reversion` |
+| `ema250_slope`     | `trend`          | `(EMA250 - EMA250[-12]) / ATR14` | `_trend`          |
 
 `EMA250 = close.ewm(span=250, adjust=False).mean()`; `ATR14 = MS.atr(df, 14).replace(0.0, np.nan)`.
 
@@ -81,7 +85,8 @@ given signed `dist`, using the existing `signals.conditional_ev`:
 
 - **Primary (interpretable) view:** bin `dist` into fixed ATR bands
   `{≤ -3, -3..-2, -2..-1, -1..0, 0..1, 1..2, 2..3, ≥ 3}` and report, per band, mean
-  `label_h` (bps) and hit-rate. The signature of a live hypothesis is a **monotone sign flip**
+  `label_h` (bps = 1e4 × the ATR-unit label, not price bps) and hit-rate. The signature of a
+  live hypothesis is a **monotone sign flip**
   across the tails vs the middle: `EV[dist ≤ -K] > 0`, `EV[dist ≥ +K] < 0` (fade), *and*
   `sign(EV)` in the near bands following `sign(dist)` (trend).
 - **Robustness view:** `signals.conditional_ev(dist_ema_250_atr, label_h, cost)` (50 bins,
@@ -97,9 +102,13 @@ everywhere, Stage 2 is still run (to record the null) but is expected to fail th
 
 - **Metric per config:** net expected value of the §3 position at a horizon, restricted to bars
   whose entry tod falls in window `W`:
-  `EV_net = mean( pos(t) · label_h(t) ) − COST_ROUNDTURN / mean(close)` over `t ∈ W`.
-  The label already enforces same-day-flat (crossing exits are NaN), and `label` entry is
-  `open[t+1]`, so no signal earns its own bar.
+  `EV_net = mean( pos(t) · label_h(t) − COST_ROUNDTURN / label_scale(t) )` over `t ∈ W`, with
+  `label_scale = MS.atr(df, config.LABEL_ATR_N).shift(1)` (`data.label_scale`): the label is an ATR-unit
+  $ difference, so the dollar round-turn is converted through the label's own normaliser — the
+  same `make_signal(scale=...)` convention, never the price divide (which understates the
+  hurdle ~1000x — the sample-median price/ATR — against ATR-unit labels). The label already
+  enforces same-day-flat (crossing exits are NaN), and `label` entry is `open[t+1]`, so no
+  signal earns its own bar.
 - **Bounded, fully-logged search grid:**
   - `W` = every trading-day hour-of-entry (plus the explicit **8–9am HKT** cell reported by name)
   - `h ∈ {5m, 10m, 15m, 30m, 60m}`
@@ -154,16 +163,16 @@ beside it. A cell that fails any clause is recorded as a null with the same tran
 
 ## 7. Parameters (defaults, all overridable)
 
-| Knob                | Default            | Meaning                                        |
-|---------------------|--------------------|------------------------------------------------|
-| `ema_span`          | 250                | EWM span on the M5 close (≈ 1 trading day)     |
-| `slope_lookback`    | 12 bars (1h)       | differencing window for `ema250_slope`          |
-| near/far cut `K`    | 2.0 ATR (sweep 1–3)| absolute `|dist|` split, in ATR units           |
-| atr_n               | 14                 | Wilder ATR for normalisation                    |
-| tod bucket          | trading-day hour   | HKT `bars["hour"]`; 8–9 HKT reported explicitly |
-| horizons            | `config.HORIZONS`  | 5m/10m/15m/30m/60m                             |
-| cost                | `COST_ROUNDTURN/mean(close)` ≈ 1.6 bps | + a 2× stress run           |
-| sign consistency    | `STABILITY_MIN_SIGN_CONSISTENCY` (0.60) | walk-forward fold agreement |
+| Knob             | Default                                                          | Meaning                                         |
+|------------------|------------------------------------------------------------------|-------------------------------------------------|
+| `ema_span`       | 250                                                              | EWM span on the M5 close (≈ 1 trading day)      |
+| `slope_lookback` | 12 bars (1h)                                                     | differencing window for `ema250_slope`          |
+| near/far cut `K` | 2.0 ATR (sweep 1–3)                                              | absolute `                                      |dist|` split, in ATR units           |
+| atr_n            | 14                                                               | Wilder ATR for normalisation                    |
+| tod bucket       | trading-day hour                                                 | HKT `bars["hour"]`; 8–9 HKT reported explicitly |
+| horizons         | `config.HORIZONS`                                                | 5m/10m/15m/30m/60m                              |
+| cost             | `COST_ROUNDTURN/label_scale(t)` ≈ 1000 bps/round-turn (ATR-unit) | + a 2× stress run                               |
+| sign consistency | `STABILITY_MIN_SIGN_CONSISTENCY` (0.60)                          | walk-forward fold agreement                     |
 
 ## 8. Out of scope (YAGNI)
 

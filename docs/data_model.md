@@ -97,23 +97,30 @@ hours with no gap; unclaimed bars fall back to `asia`.
 Produced by [`data.make_labels()`](../alpharesearch/data.py). One row per bar (same
 index as `bars`), one column per horizon.
 
-| Column      | Meaning                                                      |
-|-------------|--------------------------------------------------------------|
-| `label_5m`  | Forward open→open log return over 1 bar                      |
-| `label_10m` | …over 2 bars                                                 |
-| `label_15m` | …over 3 bars (**primary horizon**, `config.PRIMARY_HORIZON`) |
-| `label_30m` | …over 6 bars                                                 |
-| `label_60m` | …over 12 bars                                                |
+| Column      | Meaning                                                            |
+|-------------|--------------------------------------------------------------------|
+| `label_5m`  | Forward open→open $ difference in ATR units, 1 bar                 |
+| `label_10m` | …over 2 bars                                                       |
+| `label_15m` | …over 3 bars (**primary horizon**, `config.PRIMARY_HORIZON`)       |
+| `label_30m` | …over 6 bars                                                       |
+| `label_60m` | …over 12 bars                                                      |
 
 Horizons (in 5-min bars) come from `config.HORIZONS`.
 
 **Semantics & leak guards:**
 - Entry is at `open[t+1]`, because a signal computed on bar `t` cannot be executed on
   bar `t`.
-- Value is `log(exit_open / entry_open)`.
+- Value is `(exit_open - entry_open) / atr14[t-1]` — a dollars-per-ounce difference
+  normalised by `data.label_scale(df)` = `MS.atr(df, config.LABEL_ATR_N).shift(1)`.
+  Not a log return: the tradable contract is COMEX MGC whose P&L is additive in $/oz
+  against the fixed dollar cost stack, and the ATR divide keeps the target scale
+  stationary while the price level roughly doubles across the sample
+  (`notebooks/10_stationarity_demo.ipynb` §C–E carries the measurements).
+- The normaliser is shifted one bar, so it is fully knowable at the decision time.
 - A label whose exit crosses into the **next** trading day is set to `NaN`: the mandate
   is same-day open-and-close, so such a trade would never be taken. Also `NaN` when
-  entry or exit price is unavailable.
+  entry or exit price is unavailable, and over the first `LABEL_ATR_N + 1` bars while
+  the ATR warms up.
 
 ---
 
@@ -153,6 +160,7 @@ For completeness, the data-driven constants downstream logic depends on
 ([`config.py`](../alpharesearch/config.py)):
 
 - `TIMEZONE = "Asia/Hong_Kong"`, `TRADING_DAY_SHIFT = 6`
-- `HORIZONS`, `PRIMARY_HORIZON = "15m"`, `MAX_HORIZON_BARS = 12`
+- `HORIZONS`, `PRIMARY_HORIZON = "15m"`, `MAX_HORIZON_BARS = 12`, `LABEL_ATR_N = 14`
+  (label normaliser, §5)
 - `FLAT_BUFFER_BARS = 6` — nothing held over the last 30 min of a day
 - `BARS_PER_DAY = 276` — typical intraday bar count per trading day

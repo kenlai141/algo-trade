@@ -314,7 +314,7 @@ def _book_frames():
     runs; per_day=100, days=30 so purged folds clear the 1000-train-bar floor.
 
     The edge runs through the LAGGED signal: bar t's drift is driven by x0[t-1], so the
-    forward-from-t return y[t] = log(p[t+K]/p[t]) carries the 0.4*x0[t] increment and a model
+    forward-from-t target y[t] = (p[t+K] - p[t]) / atr carries the 0.4*x0[t] increment and a model
     fit on x0 genuinely predicts it (a random walk driven by the *contemporaneous* x0 has no
     autocorrelation into the future and would leave book with nothing to trade)."""
     rng = np.random.default_rng(0)
@@ -331,7 +331,15 @@ def _book_frames():
     bars["atr300"] = 1.0
     X = pd.DataFrame({"f0": x0, "f1": rng.standard_normal(n)}, index=idx)
     ps = pd.Series(price, index=idx)
-    y = pd.Series(np.log(ps.shift(-K) / ps), index=idx)
+    # production target axis (data.make_labels): forward $ difference over the ATR14 scale the
+    # bars carry (~0.8 here), not a log return - book() nets a $/ATR hurdle against y, so a
+    # log-unit y would compare the cut against nothing on its axis.
+    y = pd.Series((ps.shift(-K) - ps) / 0.8, index=idx)
+    # production y is data.make_labels: NaN over the label_scale warm-up (ATR14 plus the
+    # shift). book() now nets a per-bar $/ATR cost whose early bars are NaN too, and
+    # _cost_vector rejects a NaN hurdle on a row that carries a label - so the synthetic
+    # frame must inherit the same warm-up mask or it tests a shape production never sees.
+    y.iloc[:config.LABEL_ATR_N + 2] = np.nan
     return bars, X, y
 
 

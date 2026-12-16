@@ -140,7 +140,7 @@ def run_signal_baseline(
         feature_name: which feature to use. None = pick best train IC.
     """
     from alpharesearch import signals as S
-    from alpharesearch.data import make_labels
+    from alpharesearch.data import label_scale, make_labels
 
     train_mask = bars["trading_day"].isin(train_days)
     test_mask = bars["trading_day"].isin(test_days)
@@ -163,6 +163,9 @@ def run_signal_baseline(
         label=lab_col,
         price=bars["close"],
         feature=feature_name,
+        # labels are ATR-unit (data.make_labels): net the threshold search against the
+        # hurdle in the same units, not the price-converted legacy one
+        scale=label_scale(bars),
         calib_end=calib_end,
     )
     pos = sig["position"].loc[test_mask]

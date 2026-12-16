@@ -29,6 +29,12 @@ a net-long book earns that drift for free).
 
 Unlike the other gated studies, the runner *prints* rather than emitting a verdict dict, so
 §E derives it here from the spec's clause list - same bar, same inputs, no hand-assertion.
+
+**Units note:** `data.make_labels` now targets forward $ differences in ATR14 units
+(docs/data_model.md §5), so every `*_bps` figure below is 1e4 x label units - per myriad
+of ATR, not price bps - and the cost hurdle is the MGC round-turn divided by the same ATR
+normaliser (`ema250_regime_study._round_turn_label_cost`), mirroring `make_signal(scale=...)`.
+A single ATR was ~3.9 mid-sample, so one round-turn ≈ 1000 on this scale.
 """),
         code('''# one implementation shared with the CLI checker: load the study module by path.
 import importlib.util as _ilu

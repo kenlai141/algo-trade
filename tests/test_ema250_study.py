@@ -104,7 +104,10 @@ def test_inversion_fades_when_near(es):
 def test_grid_increments_trials_per_scored_cell(es):
     from alpharesearch import config
     idx = pd.date_range("2026-01-01 08:00", periods=400, freq="5min")
-    bars = pd.DataFrame({"close": np.linspace(2000, 2100, len(idx)),
+    close = np.linspace(2000, 2100, len(idx))
+    # high/low feed data.label_scale -> market_structure.atr: the grid's cost hurdle must be
+    # computable on the frame, or every cost_bps is a NaN-skipping accident
+    bars = pd.DataFrame({"close": close, "high": close + 2.0, "low": close - 2.0,
                          "hour": np.full(len(idx), 8)}, index=idx)
     feats = pd.DataFrame({"dist_ema_250_atr": np.random.default_rng(0).normal(size=len(idx)),
                           "ema250_slope": np.random.default_rng(1).normal(size=len(idx))},
@@ -121,7 +124,8 @@ def test_grid_increments_trials_per_scored_cell(es):
 def test_grid_skips_underfilled_cells(es):
     from alpharesearch import config
     idx = pd.date_range("2026-01-01 08:00", periods=10, freq="5min")
-    bars = pd.DataFrame({"close": np.linspace(2000, 2100, len(idx)),
+    close = np.linspace(2000, 2100, len(idx))
+    bars = pd.DataFrame({"close": close, "high": close + 2.0, "low": close - 2.0,
                          "hour": np.full(len(idx), 8)}, index=idx)
     feats = pd.DataFrame({"dist_ema_250_atr": np.zeros(len(idx)),
                           "ema250_slope": np.zeros(len(idx))}, index=idx)

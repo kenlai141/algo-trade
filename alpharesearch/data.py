@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from . import config
+from . import market_structure as MS
 
 HKT = ZoneInfo(config.TIMEZONE)
 _ZONES = {
@@ -114,21 +115,44 @@ def bar_index(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def label_scale(df: pd.DataFrame) -> pd.Series:
+    """The per-bar normaliser every label divides by: ATR(config.LABEL_ATR_N) shifted
+    one bar. Exposed as a function so a cost hurdle converted into label units (see
+    `signals.make_signal(scale=...)`) divides by this exact series instead of a
+    re-derivation that can drift by a shift.
+
+    The `shift(1)` freezes the scale one bar BEFORE the signal bar: entry is at
+    `open[t+1]`, so an ATR computed through `close[t]` would already price in a range
+    the trader has not lived at decision time. Knowable at t, constant over the
+    horizon: the two properties a label normaliser needs.
+    """
+    return MS.atr(df, n=config.LABEL_ATR_N).shift(1)
+
+
 def make_labels(df: pd.DataFrame, horizons: dict[str, int] | None = None) -> pd.DataFrame:
-    """Forward open->open log returns, truncated at the trading-day boundary.
+    """Forward open->open price differences in ATR units, truncated at the trading-day
+    boundary.
 
     Entry is at `open[t+1]` because a signal on bar t cannot be executed on bar t.
     A label whose exit crosses into the next trading day is NaN: the mandate is
-    same-day open and close, so such a trade would never be>> taken.
+    same-day open and close, so such a trade would never be taken.
+
+    Unit: `(exit_open - entry_open) / label_scale(df)`, i.e. dollars-per-ounce over
+    the ATR frozen before the signal bar. Not a log return: the tradable contract is
+    COMEX MGC, whose P&L is additive in $/oz against a fixed dollar cost stack, and a
+    raw $ difference triples in scale as the price level doubles across this sample.
+    The ATR divide keeps the target scale stationary; see config.LABEL_ATR_N for the
+    reasoning and notebooks/10_stationarity_demo.ipynb §E for the measurement.
     """
     horizons = horizons or config.HORIZONS
     day = df["trading_day"]
     entry = df["open"].shift(-1)
+    scale = label_scale(df)
     out = pd.DataFrame(index=df.index)
     for name, h in horizons.items():
         exit_px = df["open"].shift(-(1 + h))
         exit_day = day.shift(-(1 + h))
-        lab = np.log(exit_px / entry)
+        lab = (exit_px - entry) / scale
         lab[(exit_day != day) | entry.isna() | exit_px.isna()] = np.nan
         out[f"label_{name}"] = lab
     return out

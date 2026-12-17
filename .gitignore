@@ -10,6 +10,9 @@ __pycache__/
 # Generated artifacts (rebuild via: .venv/bin/python scripts/build_cache.py)
 data_cache/
 
+# Resampled higher-timeframe bars (rebuild via: .venv/bin/python scripts/make_htf_frames.py)
+data/htf/
+
 # Notebook execution byproducts
 .ipynb_checkpoints/
 
